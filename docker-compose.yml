@@ -3,6 +3,9 @@ services:
     build:
       context: .
       dockerfile: Dockerfile
+      network: host
+      entitlements:
+        - network.host
     ports:
       - "${WEB_PORT:-8080}:80"
     environment:
@@ -17,6 +20,8 @@ services:
       - tournament-data:/var/lib/maimai-tournament
       - arcade-data:/var/lib/maimai-app
     restart: unless-stopped
+    image: maimai-gw-queue:local
+    pull_policy: never
 
 volumes:
   tournament-data:
