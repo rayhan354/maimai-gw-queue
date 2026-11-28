@@ -87,6 +87,7 @@ $scoreTsv = implode("\n", [
 ]);
 check_true(tournament_ocr_score_from_tsv($scoreTsv) === 99.6811, 'Tesseract selects the large-font achievement score instead of the smaller My Best value');
 check_true(tournament_ocr_title_from_text('LAMIA Lv. 14+ Achievement 99.6811%', [['title' => 'LAMIA'], ['title' => 'Other Song']]) === 'LAMIA', 'OCR title extraction identifies the configured LAMIA song title');
+check_true(tournament_match_song_target([['id' => 'song-1', 'title' => 'LaMiA']], 'lamia')['title'] === 'LaMiA', 'Case-insensitive title matching returns the original case-preserving target for display');
 check_true(tournament_ocr_level_from_text('354△ LAMIA Lv. 14+ Achievement 99.6811%') === '14+', 'OCR extracts the displayed chart level beside the title');
 $registration = make_fake_tournament(0);
 $first = tournament_create_registration($registration, ['name' => 'Alex', 'username' => 'MixEdUser']);
@@ -110,7 +111,7 @@ check_true($qualificationSubmission['status'] === 'accepted' && $qualificationSu
 $exampleTournament = make_fake_tournament(0); $exampleTournament['settings']['qualificationSongLabels'] = ['LAMIA', 'Other song'];
 $exampleRegistration = tournament_create_registration($exampleTournament, ['name' => 'Reference Player', 'username' => '354△']);
 $examplePlayer = $exampleTournament['participants'][$exampleRegistration['participant']['id']];
-$exampleSubmission = tournament_add_submission($exampleTournament, $examplePlayer, 'qualification', ['username' => '354△', 'title' => 'LAMIA', 'level' => '14+', 'score' => 99.6811, 'confidence' => 0.95, 'text' => '354△ LAMIA Lv.14+ ACHIEVEMENT 99.6811% MY BEST 98.0152%']);
+$exampleSubmission = tournament_add_submission($exampleTournament, $examplePlayer, 'qualification', ['username' => '354△', 'title' => 'lamia', 'level' => '14+', 'score' => 99.6811, 'confidence' => 0.95, 'text' => '354△ lamia Lv.14+ ACHIEVEMENT 99.6811% MY BEST 98.0152%']);
 $exampleLeaderboard = tournament_leaderboard($exampleTournament);
 check_true($exampleSubmission['status'] === 'accepted' && $exampleLeaderboard[0]['scores'] === [99.6811, null] && $exampleLeaderboard[0]['songResults'][0]['title'] === 'LAMIA' && $exampleLeaderboard[0]['songResults'][0]['level'] === '14+', 'The reference username, LAMIA title, 14+ level, and main score auto-enter one song on the leaderboard');
 $partial = tournament_best_qualification($createdTournament, $player['id']);
@@ -157,8 +158,8 @@ check_true(tournament_find_pending_review_image($createdTournament, $rejectedSub
 check_true(tournament_delete_review_image($rejectedFilename) && !file_exists($rejectedPath), 'Rejected review screenshots are deleted from private storage');
 check_true(!array_key_exists('imageId', $qualificationSubmission) && !array_key_exists('imageMime', $qualificationSubmission), 'Score submission records retain OCR results but no image reference');
 $participantCountBeforeSongEdit = count($createdTournament['participants']); $submissionCountBeforeSongEdit = count($createdTournament['submissions']);
-$updatedSongLabels = tournament_update_qualification_songs($createdTournament, 'Test photo song', 'Other qualifier');
-check_true($updatedSongLabels === ['Test photo song', 'Other qualifier'] && $createdTournament['settings']['qualificationSongLabels'] === $updatedSongLabels, 'Organizer can update both active qualification song labels');
+$updatedSongLabels = tournament_update_qualification_songs($createdTournament, 'TeSt Photo Song', 'Other qualifier');
+check_true($updatedSongLabels === ['TeSt Photo Song', 'Other qualifier'] && $createdTournament['settings']['qualificationSongLabels'] === $updatedSongLabels, 'Organizer can update active song labels without losing their display capitalization');
 check_true(count($createdTournament['participants']) === $participantCountBeforeSongEdit && count($createdTournament['submissions']) === $submissionCountBeforeSongEdit, 'Updating qualifier labels preserves tournament registrations and score submissions');
 $emptySongRejected = false;
 try { tournament_update_qualification_songs($createdTournament, '', 'Other qualifier'); } catch (InvalidArgumentException $e) { $emptySongRejected = true; }

@@ -183,6 +183,7 @@ function tournament_player_public($player) {
     return ['id' => $player['id'], 'name' => $player['name'], 'username' => $player['username'], 'registeredAt' => $player['registeredAt']];
 }
 function tournament_song_key($title) {
+    // This lowercase, normalized value is for matching only; never use it as a display title.
     $title = trim((string)$title);
     if (class_exists('Normalizer')) $title = Normalizer::normalize($title, Normalizer::FORM_KC) ?: $title;
     $title = tournament_name_key($title);
@@ -664,6 +665,7 @@ function tournament_add_submission(&$tournament, $participant, $kind, $ocr, $mat
     if (count($targets) !== 2) throw new DomainException('Two target songs must be configured for this stage before uploads are accepted.');
     $rawTitle = tournament_safe_text($ocr['title'] ?? '', 120);
     $target = tournament_match_song_target($targets, $rawTitle);
+    $displayTitle = (string)($target['title'] ?? $rawTitle);
     $level = tournament_normalize_song_level($ocr['level'] ?? '');
     $expectedLevel = $target ? tournament_normalize_song_level($target['level'] ?? '') : '';
     $levelMatches = $level !== '' && ($expectedLevel === '' || $level === $expectedLevel);
@@ -675,7 +677,7 @@ function tournament_add_submission(&$tournament, $participant, $kind, $ocr, $mat
     $accepted = $target !== null && $levelMatches && $usernameMatches && $scoreValid && $confidence >= 0.75;
     $score = $scoreValid ? round((float)$rawScore, 4) : null;
     $id = bin2hex(random_bytes(12));
-    $submission = ['id' => $id, 'participantId' => $participant['id'], 'kind' => $kind, 'matchId' => $matchId, 'targetId' => $target['id'] ?? null, 'targetKey' => $target ? tournament_song_key($target['title']) : '', 'songTitle' => $target['title'] ?? $rawTitle, 'songLevel' => $level, 'score' => $score, 'scores' => $score === null ? [] : [$score], 'total' => $score, 'ocrUsername' => $ocrUsername, 'usernameMatches' => $usernameMatches, 'ocrConfidence' => $confidence, 'ocrText' => tournament_safe_text($ocr['text'] ?? '', 4000), 'status' => $accepted ? 'accepted' : 'pending', 'createdAt' => tournament_now()];
+    $submission = ['id' => $id, 'participantId' => $participant['id'], 'kind' => $kind, 'matchId' => $matchId, 'targetId' => $target['id'] ?? null, 'targetKey' => $target ? tournament_song_key($target['title']) : '', 'songTitle' => $displayTitle, 'songLevel' => $level, 'score' => $score, 'scores' => $score === null ? [] : [$score], 'total' => $score, 'ocrUsername' => $ocrUsername, 'usernameMatches' => $usernameMatches, 'ocrConfidence' => $confidence, 'ocrText' => tournament_safe_text($ocr['text'] ?? '', 4000), 'status' => $accepted ? 'accepted' : 'pending', 'createdAt' => tournament_now()];
     $tournament['submissions'][] = $submission;
     if ($accepted && $kind === 'match') tournament_record_match_score($tournament, $matchId, $participant['id'], $submission);
     return $submission;
