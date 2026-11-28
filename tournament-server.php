@@ -304,13 +304,17 @@ function tournament_extract_score_values($text) {
 }
 function tournament_run_ocr($imagePath) {
     $provider = strtolower(getenv('TOURNAMENT_OCR_PROVIDER') ?: 'tesseract');
-    $apiKey = getenv('OPENAI_API_KEY') ?: '';
-    if ($provider === 'openai' && $apiKey !== '' && function_exists('curl_init')) {
+    $isDeepSeek = $provider === 'deepseek';
+    $apiKey = $isDeepSeek ? (getenv('DEEPSEEK_API_KEY') ?: '') : (getenv('OPENAI_API_KEY') ?: '');
+    if ($isDeepSeek && $apiKey === '') throw new RuntimeException('DeepSeek OCR is selected but DEEPSEEK_API_KEY is empty. Add your key to the .env file and restart the container.');
+    if ($isDeepSeek && !function_exists('curl_init')) throw new RuntimeException('DeepSeek OCR requires PHP cURL. Use the supplied Docker image or install the PHP cURL extension.');
+    if (in_array($provider, ['openai', 'deepseek'], true) && $apiKey !== '' && function_exists('curl_init')) {
         $mime = (new finfo(FILEINFO_MIME_TYPE))->file($imagePath);
         $imageData = base64_encode((string)file_get_contents($imagePath));
-        $base = rtrim(getenv('OPENAI_API_BASE') ?: 'https://api.openai.com/v1', '/');
-        $payload = ['model' => getenv('TOURNAMENT_OCR_MODEL') ?: 'gpt-4o-mini', 'response_format' => ['type' => 'json_object'], 'messages' => [
-            ['role' => 'system', 'content' => 'Read only visible evidence from this maimai DX score screenshot. Return JSON with username (string), scores (array of exactly two numeric values if visible), confidence (0 to 1), and text (short OCR transcription). Never infer unreadable digits; use an empty username or fewer scores when uncertain. Scores may be achievement percentages or integer score values.'],
+        $base = $isDeepSeek ? 'https://api.deepseek.com' : rtrim(getenv('OPENAI_API_BASE') ?: 'https://api.openai.com/v1', '/');
+        $defaultModel = $isDeepSeek ? 'deepseek-flash' : 'gpt-4o-mini';
+        $payload = ['model' => getenv('TOURNAMENT_OCR_MODEL') ?: $defaultModel, 'response_format' => ['type' => 'json_object'], 'messages' => [
+            ['role' => 'system', 'content' => 'Read only visible evidence from this maimai DX score screenshot. Return one JSON object with username (string), scores (array of exactly two numeric values if visible), confidence (0 to 1), and text (short OCR transcription). Example: {"username":"player","scores":[100.5,99.8],"confidence":0.95,"text":"player 100.5% 99.8%"}. Never infer unreadable digits; use an empty username or fewer scores when uncertain. Scores may be achievement percentages or integer score values.'],
             ['role' => 'user', 'content' => [['type' => 'text', 'text' => 'Extract the player username and the two tournament score values shown in this screenshot.'], ['type' => 'image_url', 'image_url' => ['url' => 'data:' . $mime . ';base64,' . $imageData, 'detail' => 'high']]]]
         ]];
         $ch = curl_init($base . '/chat/completions');

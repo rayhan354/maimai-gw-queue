@@ -9,7 +9,8 @@ services:
       TOURNAMENT_DATA_DIR: /var/lib/maimai-tournament
       TOURNAMENT_TIMEZONE: ${TOURNAMENT_TIMEZONE:-Asia/Jakarta}
       TOURNAMENT_OCR_PROVIDER: ${TOURNAMENT_OCR_PROVIDER:-tesseract}
-      TOURNAMENT_OCR_MODEL: ${TOURNAMENT_OCR_MODEL:-gpt-4o-mini}
+      TOURNAMENT_OCR_MODEL: ${TOURNAMENT_OCR_MODEL:-}
+      DEEPSEEK_API_KEY: ${DEEPSEEK_API_KEY:-}
       OPENAI_API_KEY: ${OPENAI_API_KEY:-}
       OPENAI_API_BASE: ${OPENAI_API_BASE:-https://api.openai.com/v1}
     volumes:
