@@ -94,7 +94,7 @@
     function renderAdminPending() {
         const rows = snapshot?.adminPending || [];
         if (!rows.length) return '<p class="tournament-muted">No OCR submissions need review.</p>';
-        return `<section class="tournament-pending"><h3>OCR review queue</h3>${rows.map((s) => `<article class="tournament-review" data-submission="${esc(s.id)}"><img src="${esc(s.imageUrl)}" alt="Submitted scoreboard screenshot" loading="lazy"><div class="tournament-review-data"><strong>${esc(s.participant)} · ${esc(s.kind)}</strong><p>OCR username: ${esc(s.ocrUsername || '(not read)')} · confidence ${Math.round(Number(s.ocrConfidence || 0) * 100)}%</p><pre>${esc(s.ocrText || 'No text extracted')}</pre><div class="tournament-review-scores"><label>Score 1<input type="number" step="0.0001" value="${esc(s.scores?.[0] ?? '')}"></label><label>Score 2<input type="number" step="0.0001" value="${esc(s.scores?.[1] ?? '')}"></label><button data-review="accept">Accept corrected scores</button><button data-review="reject" class="tournament-danger">Reject</button></div></div></article>`).join('')}</section>`;
+        return `<section class="tournament-pending"><h3>OCR review queue</h3><p class="tournament-muted">Scoreboard images are processed temporarily and not retained. Review the extracted text and correct scores below if needed.</p>${rows.map((s) => `<article class="tournament-review" data-submission="${esc(s.id)}"><div class="tournament-review-data"><strong>${esc(s.participant)} · ${esc(s.kind)}</strong><p>OCR username: ${esc(s.ocrUsername || '(not read)')} · confidence ${Math.round(Number(s.ocrConfidence || 0) * 100)}%</p><pre>${esc(s.ocrText || 'No text extracted')}</pre><div class="tournament-review-scores"><label>Score 1<input type="number" step="0.0001" value="${esc(s.scores?.[0] ?? '')}"></label><label>Score 2<input type="number" step="0.0001" value="${esc(s.scores?.[1] ?? '')}"></label><button data-review="accept">Accept corrected scores</button><button data-review="reject" class="tournament-danger">Reject</button></div></div></article>`).join('')}</section>`;
     }
     function render() {
         const t = snapshot?.tournament;
@@ -132,9 +132,13 @@
         }
         if (event.target.id === 'tournament-upload-form') {
             event.preventDefault(); const form = new FormData(event.target); const kind = event.target.dataset.kind;
+            const uploadButton = event.target.querySelector('button[type="submit"]');
+            if (uploadButton?.disabled) return;
+            if (uploadButton) uploadButton.disabled = true;
             form.set('kind', kind);
-            try { say('Uploading screenshot and reading scores…'); const result = await apiPost('submit-score', {}, form); const sub = result.submission || {}; say(sub.status === 'accepted' ? `Scores accepted: ${num(sub.scores?.[0])} + ${num(sub.scores?.[1])} = ${num(sub.total)}.` : 'Screenshot saved for organizer review because OCR could not confidently match the username and both scores.', sub.status === 'accepted' ? 'is-success' : ''); }
+            try { say('Processing screenshot temporarily and reading scores…'); const result = await apiPost('submit-score', {}, form); const sub = result.submission || {}; say(sub.status === 'accepted' ? `Scores accepted: ${num(sub.scores?.[0])} + ${num(sub.scores?.[1])} = ${num(sub.total)}.` : 'Upload was sent to organizer review because OCR could not confidently match the username and both scores.', sub.status === 'accepted' ? 'is-success' : ''); }
             catch (error) { say(error.message, 'is-error'); }
+            finally { if (uploadButton) uploadButton.disabled = false; }
         }
         if (event.target.id === 'tournament-create-form') {
             event.preventDefault(); const values = Object.fromEntries(new FormData(event.target).entries());

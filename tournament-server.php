@@ -8,7 +8,6 @@ if (!defined('TOURNAMENT_DATA_DIR')) {
     define('TOURNAMENT_DATA_DIR', $configuredDir ? rtrim($configuredDir, '/') : __DIR__ . '/tournament-private');
 }
 if (!defined('TOURNAMENT_DATA_FILE')) define('TOURNAMENT_DATA_FILE', TOURNAMENT_DATA_DIR . '/tournaments.json');
-if (!defined('TOURNAMENT_UPLOAD_DIR')) define('TOURNAMENT_UPLOAD_DIR', TOURNAMENT_DATA_DIR . '/uploads');
 if (!defined('TOURNAMENT_CATALOG_CACHE')) define('TOURNAMENT_CATALOG_CACHE', TOURNAMENT_DATA_DIR . '/maimai-catalog-cache.json');
 
 function tournament_timezone() {
@@ -309,31 +308,7 @@ function tournament_extract_score_values($text) {
     if (!$out && preg_match_all('/(?<!\d)(\d{6,7})(?!\d)/u', $text, $matches)) foreach ($matches[1] as $v) $out[] = (float)$v;
     return array_slice($out, 0, 12);
 }
-function tournament_run_ocr($imagePath) {
-    $provider = strtolower(getenv('TOURNAMENT_OCR_PROVIDER') ?: 'tesseract');
-    $isDeepSeek = $provider === 'deepseek';
-    $apiKey = $isDeepSeek ? (getenv('DEEPSEEK_API_KEY') ?: '') : (getenv('OPENAI_API_KEY') ?: '');
-    if ($isDeepSeek && $apiKey === '') throw new RuntimeException('DeepSeek OCR is selected but DEEPSEEK_API_KEY is empty. Add your key to the .env file and restart the container.');
-    if ($isDeepSeek && !function_exists('curl_init')) throw new RuntimeException('DeepSeek OCR requires PHP cURL. Use the supplied Docker image or install the PHP cURL extension.');
-    if (in_array($provider, ['openai', 'deepseek'], true) && $apiKey !== '' && function_exists('curl_init')) {
-        $mime = (new finfo(FILEINFO_MIME_TYPE))->file($imagePath);
-        $imageData = base64_encode((string)file_get_contents($imagePath));
-        $base = $isDeepSeek ? 'https://api.deepseek.com' : rtrim(getenv('OPENAI_API_BASE') ?: 'https://api.openai.com/v1', '/');
-        $defaultModel = $isDeepSeek ? 'deepseek-flash' : 'gpt-4o-mini';
-        $payload = ['model' => getenv('TOURNAMENT_OCR_MODEL') ?: $defaultModel, 'response_format' => ['type' => 'json_object'], 'messages' => [
-            ['role' => 'system', 'content' => 'Read only visible evidence from this maimai DX score screenshot. Return one JSON object with username (string), scores (array of exactly two numeric values if visible), confidence (0 to 1), and text (short OCR transcription). Example: {"username":"player","scores":[100.5,99.8],"confidence":0.95,"text":"player 100.5% 99.8%"}. Never infer unreadable digits; use an empty username or fewer scores when uncertain. Scores may be achievement percentages or integer score values.'],
-            ['role' => 'user', 'content' => [['type' => 'text', 'text' => 'Extract the player username and the two tournament score values shown in this screenshot.'], ['type' => 'image_url', 'image_url' => ['url' => 'data:' . $mime . ';base64,' . $imageData, 'detail' => 'high']]]]
-        ]];
-        $ch = curl_init($base . '/chat/completions');
-        curl_setopt_array($ch, [CURLOPT_POST => true, CURLOPT_RETURNTRANSFER => true, CURLOPT_TIMEOUT => 60, CURLOPT_HTTPHEADER => ['Authorization: Bearer ' . $apiKey, 'Content-Type: application/json'], CURLOPT_POSTFIELDS => json_encode($payload)]);
-        $raw = curl_exec($ch); $status = (int)curl_getinfo($ch, CURLINFO_HTTP_CODE); $err = curl_error($ch); curl_close($ch);
-        if (!is_string($raw) || $status < 200 || $status >= 300) throw new RuntimeException('Vision OCR failed' . ($err ? ': ' . $err : '.') );
-        $decoded = json_decode($raw, true); $content = $decoded['choices'][0]['message']['content'] ?? '';
-        $parsed = json_decode((string)$content, true);
-        if (!is_array($parsed)) throw new RuntimeException('Vision OCR returned invalid structured data.');
-        $scores = array_values(array_filter(array_map('floatval', $parsed['scores'] ?? []), 'is_finite'));
-        return ['username' => (string)($parsed['username'] ?? ''), 'scores' => array_slice($scores, 0, 12), 'confidence' => max(0, min(1, (float)($parsed['confidence'] ?? 0))), 'text' => (string)($parsed['text'] ?? '')];
-    }
+function tournament_run_tesseract_ocr($imagePath, $notice = '') {
     $bin = trim((string)@shell_exec('command -v tesseract 2>/dev/null'));
     if ($bin === '') throw new RuntimeException('OCR is unavailable. Install Tesseract or configure the OpenAI vision provider.');
     $command = escapeshellarg($bin) . ' ' . escapeshellarg($imagePath) . ' stdout -l eng+jpn --psm 6 tsv 2>/dev/null';
@@ -349,19 +324,58 @@ function tournament_run_ocr($imagePath) {
     if ($text === '') $text = (string)@shell_exec(escapeshellarg($bin) . ' ' . escapeshellarg($imagePath) . ' stdout -l eng+jpn --psm 6 2>/dev/null');
     $scores = tournament_extract_score_values($text);
     $confidence = $confidences ? array_sum($confidences) / count($confidences) / 100 : 0.0;
+    if ($notice !== '') $text = '[' . $notice . '] ' . $text;
     return ['username' => '', 'scores' => $scores, 'confidence' => max(0, min(1, $confidence)), 'text' => $text];
 }
-function tournament_save_uploaded_image($file) {
+function tournament_run_ocr($imagePath) {
+    $provider = strtolower(getenv('TOURNAMENT_OCR_PROVIDER') ?: 'tesseract');
+    $isDeepSeek = $provider === 'deepseek';
+    $isVisionProvider = in_array($provider, ['openai', 'deepseek'], true);
+    $apiKey = $isDeepSeek ? (getenv('DEEPSEEK_API_KEY') ?: '') : (getenv('OPENAI_API_KEY') ?: '');
+    if (!$isVisionProvider) return tournament_run_tesseract_ocr($imagePath);
+    if ($apiKey === '' || !function_exists('curl_init')) return tournament_run_tesseract_ocr($imagePath, 'Vision OCR is not configured; local OCR used.');
+    try {
+        $mime = (new finfo(FILEINFO_MIME_TYPE))->file($imagePath);
+        $imageData = base64_encode((string)file_get_contents($imagePath));
+        $base = $isDeepSeek ? 'https://api.deepseek.com' : rtrim(getenv('OPENAI_API_BASE') ?: 'https://api.openai.com/v1', '/');
+        $defaultModel = $isDeepSeek ? 'deepseek-flash' : 'gpt-4o-mini';
+        $payload = ['model' => getenv('TOURNAMENT_OCR_MODEL') ?: $defaultModel, 'response_format' => ['type' => 'json_object'], 'messages' => [
+            ['role' => 'system', 'content' => 'Read only visible evidence from this maimai DX score screenshot. Return one JSON object with username (string), scores (array of exactly two numeric values if visible), confidence (0 to 1), and text (short OCR transcription). Example: {"username":"player","scores":[100.5,99.8],"confidence":0.95,"text":"player 100.5% 99.8%"}. Never infer unreadable digits; use an empty username or fewer scores when uncertain. Scores may be achievement percentages or integer score values.'],
+            ['role' => 'user', 'content' => [['type' => 'text', 'text' => 'Extract the player username and the two tournament score values shown in this screenshot.'], ['type' => 'image_url', 'image_url' => ['url' => 'data:' . $mime . ';base64,' . $imageData, 'detail' => 'high']]]]
+        ]];
+        $ch = curl_init($base . '/chat/completions');
+        curl_setopt_array($ch, [CURLOPT_POST => true, CURLOPT_RETURNTRANSFER => true, CURLOPT_CONNECTTIMEOUT => 8, CURLOPT_TIMEOUT => 25, CURLOPT_HTTPHEADER => ['Authorization: Bearer ' . $apiKey, 'Content-Type: application/json'], CURLOPT_POSTFIELDS => json_encode($payload)]);
+        $raw = curl_exec($ch); $status = (int)curl_getinfo($ch, CURLINFO_HTTP_CODE); curl_close($ch);
+        if (!is_string($raw) || $status < 200 || $status >= 300) return tournament_run_tesseract_ocr($imagePath, 'Vision OCR timed out or failed; local OCR used.');
+        $decoded = json_decode($raw, true); $content = $decoded['choices'][0]['message']['content'] ?? '';
+        $parsed = json_decode((string)$content, true);
+        if (!is_array($parsed)) return tournament_run_tesseract_ocr($imagePath, 'Vision OCR returned unreadable data; local OCR used.');
+        $scores = array_values(array_filter(array_map('floatval', $parsed['scores'] ?? []), 'is_finite'));
+        return ['username' => (string)($parsed['username'] ?? ''), 'scores' => array_slice($scores, 0, 12), 'confidence' => max(0, min(1, (float)($parsed['confidence'] ?? 0))), 'text' => (string)($parsed['text'] ?? '')];
+    } catch (Throwable $e) {
+        return tournament_run_tesseract_ocr($imagePath, 'Vision OCR failed; local OCR used.');
+    }
+}
+function tournament_validate_uploaded_image($file) {
     if (!isset($file['error']) || $file['error'] !== UPLOAD_ERR_OK) throw new InvalidArgumentException('Choose a screenshot image smaller than 8 MB.');
     if (($file['size'] ?? 0) < 1 || $file['size'] > 8 * 1024 * 1024) throw new InvalidArgumentException('Screenshot limit is 8 MB.');
-    $finfo = new finfo(FILEINFO_MIME_TYPE); $mime = $finfo->file($file['tmp_name']);
+    $path = (string)($file['tmp_name'] ?? '');
+    if ($path === '' || !is_file($path)) throw new InvalidArgumentException('The uploaded screenshot is unavailable. Please select it again.');
+    $finfo = new finfo(FILEINFO_MIME_TYPE); $mime = $finfo->file($path);
     $extensions = ['image/jpeg' => 'jpg', 'image/png' => 'png', 'image/webp' => 'webp'];
-    if (!isset($extensions[$mime]) || !@getimagesize($file['tmp_name'])) throw new InvalidArgumentException('Upload a valid JPG, PNG, or WebP screenshot.');
-    if (!is_dir(TOURNAMENT_UPLOAD_DIR) && !@mkdir(TOURNAMENT_UPLOAD_DIR, 0700, true) && !is_dir(TOURNAMENT_UPLOAD_DIR)) throw new RuntimeException('Could not create private screenshot storage.');
-    $id = bin2hex(random_bytes(16)); $path = TOURNAMENT_UPLOAD_DIR . '/' . $id . '.' . $extensions[$mime];
-    if (!move_uploaded_file($file['tmp_name'], $path)) { if (!copy($file['tmp_name'], $path)) throw new RuntimeException('Could not save the screenshot.'); }
-    @chmod($path, 0600);
-    return [$id, $path, $mime];
+    if (!isset($extensions[$mime]) || !@getimagesize($path)) throw new InvalidArgumentException('Upload a valid JPG, PNG, or WebP screenshot.');
+    return $path;
+}
+function tournament_cleanup_legacy_screenshots() {
+    static $cleaned = false;
+    if ($cleaned) return;
+    $cleaned = true;
+    $dir = TOURNAMENT_DATA_DIR . '/uploads';
+    if (!is_dir($dir) || is_link($dir)) return;
+    foreach (new FilesystemIterator($dir, FilesystemIterator::SKIP_DOTS) as $entry) {
+        if ($entry->isFile() || $entry->isLink()) @unlink($entry->getPathname());
+    }
+    @rmdir($dir);
 }
 function tournament_public_state($state, $isAdmin, $token) {
     $t = tournament_active($state); if (!$t) return ['ok' => true, 'tournament' => null, 'serverTime' => tournament_now()];
@@ -375,7 +389,7 @@ function tournament_public_state($state, $isAdmin, $token) {
     $submissionSummaries = [];
     if ($isAdmin) foreach (($t['submissions'] ?? []) as $s) {
         if (($s['status'] ?? '') !== 'pending') continue;
-        $submissionSummaries[] = ['id' => $s['id'], 'participantId' => $s['participantId'], 'participant' => $players[$s['participantId']]['username'] ?? 'Unknown', 'kind' => $s['kind'], 'scores' => $s['scores'], 'ocrUsername' => $s['ocrUsername'] ?? '', 'ocrConfidence' => $s['ocrConfidence'] ?? 0, 'ocrText' => $s['ocrText'] ?? '', 'imageUrl' => '?api=tournament-image&id=' . rawurlencode($s['id'])];
+        $submissionSummaries[] = ['id' => $s['id'], 'participantId' => $s['participantId'], 'participant' => $players[$s['participantId']]['username'] ?? 'Unknown', 'kind' => $s['kind'], 'scores' => $s['scores'], 'ocrUsername' => $s['ocrUsername'] ?? '', 'ocrConfidence' => $s['ocrConfidence'] ?? 0, 'ocrText' => $s['ocrText'] ?? ''];
     }
     $t['participants'] = array_values($players); unset($t['submissions']);
     $t['candidateSongs'] = $candidates; $t['eventSongs'] = $eventSongs; $t['leaderboard'] = tournament_leaderboard(tournament_active($state)); $t['rounds'] = $rounds;
@@ -445,7 +459,7 @@ function tournament_validate_score_pair($scores) {
     }
     return $out;
 }
-function tournament_add_submission(&$tournament, $participant, $kind, $imageId, $ocr, $imageMime, $matchId = '') {
+function tournament_add_submission(&$tournament, $participant, $kind, $ocr, $matchId = '') {
     if (!in_array($kind, ['qualification', 'preliminary', 'match'], true)) throw new InvalidArgumentException('Choose a valid tournament stage.');
     if ($kind === 'qualification' && !tournament_is_deadline_open($tournament)) throw new DomainException('Qualification submissions are closed.');
     if ($kind === 'preliminary' && (($tournament['status'] ?? '') !== 'preliminary' || !in_array($participant['id'], $tournament['qualifiedIds'] ?? [], true))) throw new DomainException('This player is not currently eligible for the preliminary stage.');
@@ -462,7 +476,7 @@ function tournament_add_submission(&$tournament, $participant, $kind, $imageId, 
     if ($accepted) $scores = tournament_validate_score_pair($scores);
     else $scores = array_slice(array_values(array_map('floatval', is_array($scores) ? $scores : [])), 0, 12);
     $id = bin2hex(random_bytes(12)); $total = (count($scores) === 2) ? round((float)$scores[0] + (float)$scores[1], 4) : null;
-    $submission = ['id' => $id, 'participantId' => $participant['id'], 'kind' => $kind, 'matchId' => $matchId, 'imageId' => $imageId, 'imageMime' => $imageMime, 'ocrUsername' => tournament_safe_text($ocr['username'] ?? '', 80), 'usernameMatched' => $usernameMatches, 'scores' => $scores, 'total' => $total, 'ocrConfidence' => $confidence, 'ocrText' => tournament_safe_text($ocr['text'] ?? '', 4000), 'status' => $accepted ? 'accepted' : 'pending', 'createdAt' => tournament_now()];
+    $submission = ['id' => $id, 'participantId' => $participant['id'], 'kind' => $kind, 'matchId' => $matchId, 'ocrUsername' => tournament_safe_text($ocr['username'] ?? '', 80), 'usernameMatched' => $usernameMatches, 'scores' => $scores, 'total' => $total, 'ocrConfidence' => $confidence, 'ocrText' => tournament_safe_text($ocr['text'] ?? '', 4000), 'status' => $accepted ? 'accepted' : 'pending', 'createdAt' => tournament_now()];
     $tournament['submissions'][] = $submission;
     if ($accepted && $kind === 'match') tournament_record_match_score($tournament, $matchId, $participant['id'], $submission);
     return $submission;
@@ -473,23 +487,11 @@ function tournament_api_body() {
     return $_POST;
 }
 function tournament_handle_api($isAdmin) {
+    tournament_cleanup_legacy_screenshots();
     $api = $_GET['api'] ?? ''; $method = $_SERVER['REQUEST_METHOD'] ?? 'GET'; $token = $_SERVER['HTTP_X_TOURNAMENT_TOKEN'] ?? '';
     if ($method === 'GET' && $api === 'tournament-state') {
         try { $state = tournament_data_transaction(fn(&$s) => $s); tournament_http_json(tournament_public_state($state, $isAdmin, $token)); }
         catch (Throwable $e) { tournament_http_error($e->getMessage(), 500); }
-    }
-    if ($method === 'GET' && $api === 'tournament-image') {
-        if (!$isAdmin) tournament_http_error('Administrator access required to review screenshots.', 403);
-        $id = preg_replace('/[^a-f0-9]/', '', (string)($_GET['id'] ?? ''));
-        try {
-            $state = tournament_data_transaction(fn(&$s) => $s); $t = tournament_active($state); $found = null;
-            foreach (($t['submissions'] ?? []) as $s) if (($s['id'] ?? '') === $id) { $found = $s; break; }
-            if (!$found) tournament_http_error('Screenshot not found.', 404);
-            $ext = ['image/jpeg' => 'jpg', 'image/png' => 'png', 'image/webp' => 'webp'][$found['imageMime'] ?? ''] ?? '';
-            $path = TOURNAMENT_UPLOAD_DIR . '/' . ($found['imageId'] ?? '') . '.' . $ext;
-            if (!$ext || !is_file($path)) tournament_http_error('Screenshot file is unavailable.', 404);
-            header('Content-Type: ' . $found['imageMime']); header('Cache-Control: private, no-store'); header('X-Content-Type-Options: nosniff'); readfile($path); exit;
-        } catch (Throwable $e) { tournament_http_error($e->getMessage(), 500); }
     }
     if ($method !== 'POST' || $api !== 'tournament-action') return false;
     $csrf = $_SERVER['HTTP_X_CSRF_TOKEN'] ?? ($_POST['csrf_token'] ?? '');
@@ -501,15 +503,15 @@ function tournament_handle_api($isAdmin) {
             $state = tournament_data_transaction(fn(&$s) => $s); $t = tournament_active($state); if (!$t) throw new DomainException('There is no active tournament.');
             $player = tournament_active_participant($t, $token); if (!$player) throw new DomainException('Register first or recover your tournament player token.');
             if (!isset($_FILES['screenshot'])) throw new InvalidArgumentException('Choose a scoreboard screenshot.');
-            [$imageId, $path, $mime] = tournament_save_uploaded_image($_FILES['screenshot']);
+            $path = tournament_validate_uploaded_image($_FILES['screenshot']);
             $ocr = tournament_run_ocr($path);
             $ocr['username'] = (string)($ocr['username'] ?? '');
             if ($ocr['username'] === '' && tournament_text_contains_username($ocr['text'] ?? '', $player['username'])) $ocr['username'] = $player['username'];
             $kind = (string)($body['kind'] ?? 'qualification'); $matchId = (string)($body['matchId'] ?? '');
-            $result = tournament_data_transaction(function (&$s) use ($token, $kind, $matchId, $imageId, $mime, $ocr) {
+            $result = tournament_data_transaction(function (&$s) use ($token, $kind, $matchId, $ocr) {
                 $t = tournament_active($s); if (!$t) throw new DomainException('There is no active tournament.');
                 $player = tournament_active_participant($t, $token); if (!$player) throw new DomainException('Your participant token is invalid.');
-                $submission = tournament_add_submission($t, $player, $kind, $imageId, $ocr, $mime, $matchId);
+                $submission = tournament_add_submission($t, $player, $kind, $ocr, $matchId);
                 tournament_store_active($s, $t); return ['status' => $submission['status'], 'scores' => $submission['scores'], 'total' => $submission['total'], 'ocrUsername' => $submission['ocrUsername'], 'ocrConfidence' => $submission['ocrConfidence']];
             }, true);
             tournament_http_json(['ok' => true, 'submission' => $result, 'state' => tournament_public_state(tournament_data_transaction(fn(&$s) => $s), $isAdmin, $token)]);

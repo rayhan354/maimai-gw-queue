@@ -37,8 +37,11 @@ tournament_data_transaction(function (&$data) { $data['marker'] = 'private-value
 $storageFile = TOURNAMENT_DATA_FILE;
 $storedJson = json_decode((string)file_get_contents($storageFile), true);
 check_true(isset($storedJson['_encrypted']) && !str_contains((string)file_get_contents($storageFile), 'private-value'), 'Tournament storage encrypts data instead of writing plaintext JSON');
-check_true(tournament_data_transaction(fn(&$data) => $data['marker']) === 'private-value', 'Tournament storage can decrypt persisted state on read');
+check_true(tournament_data_transaction(fn(&$data) => $data['marker']) === 'private-value', 'Tournament storage can decrypt persisted data on read');
 check_true(str_contains((string)file_get_contents($testDataDir . '/.htaccess'), 'Require all denied'), 'Tournament data directory receives a deny-all Apache rule');
+$legacyUploadDir = $testDataDir . '/uploads'; mkdir($legacyUploadDir, 0700); file_put_contents($legacyUploadDir . '/old-score.png', 'legacy screenshot');
+tournament_cleanup_legacy_screenshots();
+check_true(!file_exists($legacyUploadDir . '/old-score.png') && !is_dir($legacyUploadDir), 'Legacy persisted screenshots are removed without deleting tournament state');
 
 // Second-Friday deadlines use the configured event timezone and include the whole day.
 $jan = (new DateTimeImmutable('@' . tournament_second_friday(2026, 1)))->setTimezone(tournament_timezone());
@@ -62,10 +65,16 @@ $state = tournament_default_state();
 $createdTournament = tournament_create($state, '2026-12', 12.8, 13.5, ['Qualifying Song A', 'Qualifying Song B']);
 check_true($state['activeId'] === $createdTournament['id'] && isset($state['tournaments'][$createdTournament['id']]), 'Tournament creation persists the new active tournament into the supplied state');
 check_true($createdTournament['settings']['qualificationSongLabels'] === ['Qualifying Song A', 'Qualifying Song B'], 'Tournament creation saves the two self-qualification song labels');
+$tempScreenshot = tempnam($testDataDir, 'score-upload-');
+file_put_contents($tempScreenshot, base64_decode('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/xoUAAAAASUVORK5CYII='));
+$validatedScreenshot = tournament_validate_uploaded_image(['error' => UPLOAD_ERR_OK, 'size' => filesize($tempScreenshot), 'tmp_name' => $tempScreenshot]);
+check_true($validatedScreenshot === $tempScreenshot && is_file($tempScreenshot) && !is_dir($testDataDir . '/uploads'), 'Screenshot validation reads PHP temporary upload storage without creating persistent image storage');
+unlink($tempScreenshot);
 $playerRegistration = tournament_create_registration($createdTournament, ['name' => 'Alex', 'username' => 'MixEdUser', 'contact' => 'private contact']);
 $player = $createdTournament['participants'][$playerRegistration['participant']['id']];
-$qualificationSubmission = tournament_add_submission($createdTournament, $player, 'qualification', 'image-1', ['username' => 'mixeduser', 'scores' => [98, 99], 'confidence' => 0.9, 'text' => 'mixeduser'], 'image/png');
+$qualificationSubmission = tournament_add_submission($createdTournament, $player, 'qualification', ['username' => 'mixeduser', 'scores' => [98, 99], 'confidence' => 0.9, 'text' => 'mixeduser']);
 check_true($qualificationSubmission['status'] === 'accepted' && $qualificationSubmission['total'] === 197.0, 'Case-insensitive high-confidence qualification OCR is accepted before the D-Day draw');
+check_true(!array_key_exists('imageId', $qualificationSubmission) && !array_key_exists('imageMime', $qualificationSubmission), 'Score submission records retain OCR results but no image reference');
 $participantCountBeforeSongEdit = count($createdTournament['participants']); $submissionCountBeforeSongEdit = count($createdTournament['submissions']);
 $updatedSongLabels = tournament_update_qualification_songs($createdTournament, 'Test photo song', 'Other qualifier');
 check_true($updatedSongLabels === ['Test photo song', 'Other qualifier'] && $createdTournament['settings']['qualificationSongLabels'] === $updatedSongLabels, 'Organizer can update both active qualification song labels');
@@ -78,14 +87,14 @@ try { tournament_update_qualification_songs($frozenTournament, 'Late change', 'O
 check_true($frozenSongRejected, 'Qualifier labels cannot change after qualification is frozen');
 $createdTournament['status'] = 'preliminary'; $createdTournament['qualifiedIds'] = [$player['id']];
 $preliminaryGate = false;
-try { tournament_add_submission($createdTournament, $player, 'preliminary', 'image-2', ['username' => 'MixEdUser', 'scores' => [98, 99], 'confidence' => 0.9], 'image/png'); } catch (DomainException $e) { $preliminaryGate = true; }
+try { tournament_add_submission($createdTournament, $player, 'preliminary', ['username' => 'MixEdUser', 'scores' => [98, 99], 'confidence' => 0.9]); } catch (DomainException $e) { $preliminaryGate = true; }
 check_true($preliminaryGate, 'Preliminary submissions are blocked until the two D-Day songs are revealed');
 $createdTournament['eventSongs'] = [
     ['id' => 'd1', 'title' => 'D-Day A', 'level' => '13', 'version' => 'PRiSM', 'difficulty' => 'MASTER', 'internalLevel' => 13.0, 'imageUrl' => 'https://example.test/a.png'],
     ['id' => 'd2', 'title' => 'D-Day B', 'level' => '13+', 'version' => 'PRiSM+', 'difficulty' => 'MASTER', 'internalLevel' => 13.2, 'imageUrl' => 'https://example.test/b.png']
 ];
 $createdTournament['candidateSongs'] = [['id' => 'candidate-1', 'imageUrl' => 'https://example.test/jacket.png', 'title' => 'Hidden title', 'level' => '13+', 'internalLevel' => 13.2]];
-$preliminarySubmission = tournament_add_submission($createdTournament, $player, 'preliminary', 'image-3', ['username' => 'MIXEDUSER', 'scores' => [98, 99], 'confidence' => 0.9], 'image/png');
+$preliminarySubmission = tournament_add_submission($createdTournament, $player, 'preliminary', ['username' => 'MIXEDUSER', 'scores' => [98, 99], 'confidence' => 0.9]);
 check_true($preliminarySubmission['status'] === 'accepted', 'Preliminary submissions accept after the D-Day song reveal');
 $public = tournament_public_state(['activeId' => $createdTournament['id'], 'tournaments' => [$createdTournament['id'] => $createdTournament]], false, $playerRegistration['token']);
 check_true(!isset($public['tournament']['participants'][0]['contact']) && !isset($public['tournament']['participants'][0]['tokenHash']), 'Public tournament state does not expose contact information or player-token hashes');
