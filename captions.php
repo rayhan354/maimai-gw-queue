@@ -175,7 +175,7 @@ return [
     'qr_link_2_url'           => 'https://discord.gg/K8qNqwvqPm',
 
     //APP VERSION
-    'app_name' => 'Made with ❤️ by RikuVEN♪',
+    'app_name' => 'Made by RikuVEN♪, expanded with AI supervised by rayhan354.',
     'app_version' => '1.0.6 - Build 08072026',
 
 ];
