@@ -92,6 +92,23 @@ function tournament_active(&$state) {
 function tournament_store_active(&$state, $tournament) {
     $id = $tournament['id']; $state['activeId'] = $id; $state['tournaments'][$id] = $tournament;
 }
+function tournament_delete_confirmation_phrase() {
+    return 'I understand that deleting a tournament will remove all players data and cannot be undone, which means the upcoming tournament will have to be re-launched from the start.';
+}
+function tournament_delete_active(&$state, $confirmation) {
+    if (!is_string($confirmation) || !hash_equals(tournament_delete_confirmation_phrase(), $confirmation)) throw new InvalidArgumentException('Type the full confirmation sentence exactly before deleting the tournament.');
+    $tournament = tournament_active($state);
+    if (!$tournament) throw new DomainException('There is no active tournament to delete.');
+    $imageFiles = [];
+    foreach (($tournament['submissions'] ?? []) as $submission) {
+        $filename = (string)($submission['reviewImageFile'] ?? '');
+        if (preg_match('/^[a-f0-9]{24}\.(?:jpg|png|webp)$/D', $filename)) $imageFiles[$filename] = true;
+    }
+    $id = (string)$tournament['id'];
+    unset($state['tournaments'][$id]);
+    if (($state['activeId'] ?? null) === $id) $state['activeId'] = null;
+    return array_keys($imageFiles);
+}
 function tournament_random_id() { return gmdate('Ym') . '-' . bin2hex(random_bytes(3)); }
 function tournament_create(&$state, $month, $minInternal, $maxInternal, $qualificationSongs = []) {
     if (!preg_match('/^\d{4}-\d{2}$/', (string)$month)) throw new InvalidArgumentException('Choose a tournament month.');
@@ -612,15 +629,24 @@ function tournament_accepted_kind_score($tournament, $playerId, $kind) {
     $result = tournament_aggregate_song_scores($tournament, $playerId, $kind);
     return $result['complete'] ? $result : null;
 }
+function tournament_qualification_cutoff($registered) {
+    $registered = (int)$registered;
+    if ($registered < 2) return 0;
+    if ($registered >= 32) return 32;
+    $cut = 2;
+    while ($registered >= ($cut * 2 + 1)) $cut *= 2;
+    return $cut;
+}
 function tournament_qualifier_snapshot(&$tournament) {
-    $leaderboard = tournament_leaderboard($tournament); $registered = count($tournament['participants']); $cut = $registered >= 33 ? 32 : 16;
+    $leaderboard = tournament_leaderboard($tournament); $registered = count($tournament['participants'] ?? []); $cut = tournament_qualification_cutoff($registered);
+    if ($cut === 0) throw new DomainException('At least two players must register before qualification can be frozen.');
     $scoredCount = count(array_filter($leaderboard, fn($row) => $row['total'] !== null));
-    if ($registered >= 33 && $scoredCount < 32) throw new DomainException('At least 32 accepted qualification submissions are required to fill the expanded 32-player preliminary field.');
+    if ($scoredCount < $cut) throw new DomainException('At least ' . $cut . ' players need accepted scores for both qualification songs before qualifiers can be frozen.');
     $qualified = [];
     foreach ($leaderboard as $row) if ($row['total'] !== null && count($qualified) < $cut) $qualified[] = $row['id'];
     $tournament['qualificationOrder'] = array_column(array_filter($leaderboard, fn($row) => $row['total'] !== null), 'id');
     $tournament['qualifiedIds'] = $qualified;
-    if ($registered >= 33) { $tournament['groups'] = tournament_make_group_assignments($qualified); $tournament['status'] = 'preliminary'; }
+    if ($registered >= 32) { $tournament['groups'] = tournament_make_group_assignments($qualified); $tournament['status'] = 'preliminary'; }
     else { [$rounds] = tournament_make_bracket($tournament, $qualified, false); $tournament['rounds'] = $rounds; $tournament['status'] = $rounds ? 'bracket' : 'qualification-closed'; }
 }
 function tournament_resolve_preliminary(&$tournament) {
@@ -736,7 +762,7 @@ function tournament_handle_api($isAdmin) {
     if (!function_exists('verify_csrf') || !verify_csrf($csrf)) tournament_http_error('Security check failed. Refresh and try again.', 403);
     $body = tournament_api_body(); $action = (string)($body['action'] ?? '');
     try {
-        if (in_array($action, ['register', 'extend-deadline', 'create-tournament', 'update-qualification-songs', 'draw-candidates', 'reveal-songs', 'build-qualifiers', 'resolve-preliminary', 'review-submission', 'set-match-winner', 'refresh-catalog'], true) && !$isAdmin && $action !== 'register') tournament_http_error('Administrator access required.', 403);
+        if (in_array($action, ['register', 'extend-deadline', 'create-tournament', 'delete-tournament', 'update-qualification-songs', 'draw-candidates', 'reveal-songs', 'build-qualifiers', 'resolve-preliminary', 'review-submission', 'set-match-winner', 'refresh-catalog'], true) && !$isAdmin && $action !== 'register') tournament_http_error('Administrator access required.', 403);
         if ($action === 'submit-score') {
             $state = tournament_data_transaction(fn(&$s) => $s); $t = tournament_active($state); if (!$t) throw new DomainException('There is no active tournament.');
             $player = tournament_active_participant($t, $token); if (!$player) throw new DomainException('Register first or recover your tournament player token.');
@@ -754,6 +780,7 @@ function tournament_handle_api($isAdmin) {
             tournament_http_json(['ok' => true, 'submission' => $result, 'state' => tournament_public_state(tournament_data_transaction(fn(&$s) => $s), $isAdmin, $token)]);
         }
         $result = tournament_data_transaction(function (&$s) use ($action, $body, $isAdmin) {
+            if ($action === 'delete-tournament') return ['ok' => true, '_deleteReviewImages' => tournament_delete_active($s, $body['confirmation'] ?? null)];
             if ($action === 'create-tournament') {
                 $month = (string)($body['month'] ?? ''); $min = (float)($body['internalMin'] ?? 12.8); $max = (float)($body['internalMax'] ?? 13.5);
                 $qualificationSongs = [$body['qualificationSong1'] ?? '', $body['qualificationSong2'] ?? ''];
@@ -806,6 +833,10 @@ function tournament_handle_api($isAdmin) {
         if (!empty($result['_deleteReviewImage'])) {
             if (!tournament_delete_review_image($result['_deleteReviewImage'])) error_log('Tournament review image cleanup failed for a finalized submission.');
             unset($result['_deleteReviewImage']);
+        }
+        if (isset($result['_deleteReviewImages'])) {
+            foreach ($result['_deleteReviewImages'] as $filename) if (!tournament_delete_review_image($filename)) error_log('Tournament review image cleanup failed during tournament deletion.');
+            unset($result['_deleteReviewImages']);
         }
         if (!empty($result['_draw'])) {
             $state = tournament_data_transaction(fn(&$s) => $s); $t = tournament_active($state); if (!$t) throw new DomainException('There is no active tournament.');

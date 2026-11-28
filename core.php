@@ -352,9 +352,12 @@ if (is_string($requestedApi) && str_starts_with($requestedApi, 'love-letter-')) 
 if (is_string($requestedApi) && str_starts_with($requestedApi, 'tournament-')) {
     tournament_handle_api($isAdmin);
 }
+function arcade_format_datetime_wib($timestamp) {
+    return (new DateTimeImmutable('@' . (int)$timestamp))->setTimezone(new DateTimeZone('Asia/Jakarta'))->format('d-M-Y, H:i') . ' WIB';
+}
 if (isset($_GET['api']) && $_GET['api'] === 'state') {
     $state['is_open'] = $isOpen; $state['config'] = $config;
-    if (!empty($state['waitlist'])) foreach ($state['waitlist'] as $k => $p) $state['waitlist'][$k]['joined_formatted'] = date('d M, H:i', $p['joined_at']);
+    if (!empty($state['waitlist'])) foreach ($state['waitlist'] as $k => $p) $state['waitlist'][$k]['joined_formatted'] = arcade_format_datetime_wib($p['joined_at']);
     $hash = md5(json_encode($state));
     if (($_GET['hash'] ?? '') === $hash) { http_response_code(304); exit; }
     $state['state_hash'] = $hash; header('Content-Type: application/json'); echo json_encode($state); exit;

@@ -29,7 +29,7 @@ $defaultMonth = $localNow->format('Y-m');
             </form>
             <div class="tournament-admin-row">
                 <form id="tournament-extend-form" class="tournament-form-grid">
-                    <label>Extend submission deadline to<input type="datetime-local" name="deadline" required></label>
+                    <label>Extend submission deadline to (WIB)<input type="datetime-local" name="deadline" required></label>
                     <button type="submit">Extend deadline</button>
                 </form>
             </div>
@@ -39,8 +39,18 @@ $defaultMonth = $localNow->format('Y-m');
                 <button type="button" data-admin-action="build-qualifiers">Freeze qualifiers / create groups or bracket</button>
                 <button type="button" data-admin-action="resolve-preliminary">Resolve preliminary top 8</button>
             </div>
-            <p class="tournament-admin-hint">Self-qualification uses the two songs entered above and closes on the second Friday unless extended. After freezing qualifiers, draw eight D-Day jacket candidates and reveal two for the 33+ preliminary and knockout matches. The saved D-Day draw cannot be rerolled.</p>
+            <p class="tournament-admin-hint">Self-qualification uses the two songs entered above and closes on the second Friday unless extended. After freezing qualifiers, draw eight D-Day jacket candidates and reveal two for the 32-player preliminary and knockout matches. The saved D-Day draw cannot be rerolled.</p>
             <div id="tournament-review-list"></div>
+            <section class="tournament-admin-row tournament-delete-panel">
+                <h3>Delete active tournament</h3>
+                <p>This permanently removes the tournament and its player data, including registrations, scores, and pending review screenshots.</p>
+                <p>Type this exact sentence to confirm:</p>
+                <code><?= htmlspecialchars(tournament_delete_confirmation_phrase(), ENT_QUOTES, 'UTF-8') ?></code>
+                <form id="tournament-delete-form" class="tournament-form-grid">
+                    <label>Confirmation sentence<input type="text" name="confirmation" maxlength="240" autocomplete="off" spellcheck="false" required></label>
+                    <button type="submit" class="tournament-danger">Delete tournament and all player data</button>
+                </form>
+            </section>
         </div>
     </section>
     <?php endif; ?>

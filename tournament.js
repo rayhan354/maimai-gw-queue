@@ -10,7 +10,16 @@
     let snapshot = null;
     const esc = (value) => String(value ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
     const num = (value) => value === null || value === undefined || value === '' ? '—' : (Number.isFinite(Number(value)) ? Number(value).toLocaleString(undefined, { maximumFractionDigits: 4 }) : '—');
-    const date = (seconds) => seconds ? new Date(Number(seconds) * 1000).toLocaleString() : '—';
+    const wibDateParts = (seconds, month = 'short') => Object.fromEntries(new Intl.DateTimeFormat('en-GB', { timeZone: 'Asia/Jakarta', day: '2-digit', month, year: 'numeric', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }).formatToParts(new Date(Number(seconds) * 1000)).filter((part) => part.type !== 'literal').map((part) => [part.type, part.value]));
+    const date = (seconds) => {
+        if (!seconds) return '—';
+        const parts = wibDateParts(seconds);
+        return `${parts.day}-${parts.month}-${parts.year}, ${parts.hour}:${parts.minute} WIB`;
+    };
+    const wibDateTimeInput = (seconds) => {
+        const parts = wibDateParts(seconds, '2-digit');
+        return `${parts.year}-${parts.month}-${parts.day}T${parts.hour}:${parts.minute}`;
+    };
     function say(text, kind = '') { message.textContent = text; message.className = `tournament-message ${kind}`; }
     function idMap(t) { return Object.fromEntries((t?.participants || []).map((p) => [p.id, p])); }
     async function apiGet() {
@@ -39,7 +48,7 @@
     function renderLeaderboard(t) {
         const rows = t.leaderboard || [];
         const qualifierSongs = t.settings?.qualificationSongLabels || ['Qualification song 1', 'Qualification song 2'];
-        return `<section class="card tournament-card"><div class="tournament-section-heading"><div><span class="tournament-kicker">SELF-QUALIFICATION</span><h2>Leaderboard</h2></div><span class="tournament-count">${rows.length} registered</span></div><p class="tournament-muted">Qualification songs: <strong>${esc(qualifierSongs[0])}</strong> and <strong>${esc(qualifierSongs[1])}</strong>. Upload one screenshot per song; the best accepted score for each is added once both are recorded. At close, the top 16 advance for up to 32 registrants; with 33 or more registrants, the top 32 advance to eight groups of four.</p><div class="tournament-table-wrap"><table class="tournament-table"><thead><tr><th>#</th><th>Player</th><th>maimai username</th><th>${esc(qualifierSongs[0])}</th><th>${esc(qualifierSongs[1])}</th><th>Total</th></tr></thead><tbody>${rows.length ? rows.map((r) => `<tr><td>${r.rank}</td><td>${esc(r.name)}</td><td>${esc(r.username)}</td><td>${num(r.scores?.[0])}</td><td>${num(r.scores?.[1])}</td><td class="tournament-score">${num(r.total)}</td></tr>`).join('') : '<tr><td colspan="6">No registrations yet.</td></tr>'}</tbody></table></div></section>`;
+        return `<section class="card tournament-card"><div class="tournament-section-heading"><div><span class="tournament-kicker">SELF-QUALIFICATION</span><h2>Leaderboard</h2></div><span class="tournament-count">${rows.length} registered</span></div><p class="tournament-muted">Qualification songs: <strong>${esc(qualifierSongs[0])}</strong> and <strong>${esc(qualifierSongs[1])}</strong>. Upload one screenshot per song; the best accepted score for each is added once both are recorded.</p><div class="tournament-table-wrap"><table class="tournament-table"><thead><tr><th>#</th><th>Player</th><th>maimai username</th><th>${esc(qualifierSongs[0])}</th><th>${esc(qualifierSongs[1])}</th><th>Total</th></tr></thead><tbody>${rows.length ? rows.map((r) => `<tr><td>${r.rank}</td><td>${esc(r.name)}</td><td>${esc(r.username)}</td><td>${num(r.scores?.[0])}</td><td>${num(r.scores?.[1])}</td><td class="tournament-score">${num(r.total)}</td></tr>`).join('') : '<tr><td colspan="6">No registrations yet.</td></tr>'}</tbody></table></div></section>`;
     }
     function renderSongs(t) {
         const candidates = t.candidateSongs || [];
@@ -73,7 +82,7 @@
     }
     function renderBracket(t, players, me) {
         if (!t.rounds?.length) return '';
-        return `<section class="card tournament-card"><span class="tournament-kicker">KNOCKOUT</span><h2>Bracket</h2><p class="tournament-muted">Match winners advance. When the bracket has semifinals, the two semifinal losers play the third-place battle. The 33+ preliminary top eight are randomly shuffled into quarter-final matchups.</p><div class="tournament-round-grid">${t.rounds.map((round, i) => `<section class="tournament-round"><h3>${i === t.rounds.length - 1 ? 'Final' : i === t.rounds.length - 2 ? 'Semi-finals' : `Round ${i + 1}`}</h3>${round.map((m) => renderMatch(m, players, me)).join('')}</section>`).join('')}</div>${t.thirdPlace ? `<h3 class="tournament-third-heading">Third-place battle</h3>${renderMatch(t.thirdPlace, players, me)}` : ''}${t.champion ? `<div class="tournament-champion">Champion: ${esc(t.champion.username || t.champion.name)}</div>` : ''}</section>`;
+        return `<section class="card tournament-card"><span class="tournament-kicker">KNOCKOUT</span><h2>Bracket</h2><p class="tournament-muted">Match winners advance. When the bracket has semifinals, the two semifinal losers play the third-place battle. Preliminary qualifiers are randomly shuffled into quarter-final matchups.</p><div class="tournament-round-grid">${t.rounds.map((round, i) => `<section class="tournament-round"><h3>${i === t.rounds.length - 1 ? 'Final' : i === t.rounds.length - 2 ? 'Semi-finals' : `Round ${i + 1}`}</h3>${round.map((m) => renderMatch(m, players, me)).join('')}</section>`).join('')}</div>${t.thirdPlace ? `<h3 class="tournament-third-heading">Third-place battle</h3>${renderMatch(t.thirdPlace, players, me)}` : ''}${t.champion ? `<div class="tournament-champion">Champion: ${esc(t.champion.username || t.champion.name)}</div>` : ''}</section>`;
     }
     function renderStageProgress() {
         const progress = snapshot?.stageProgress;
@@ -81,6 +90,9 @@
         const completed = progress.songResults.filter((song) => song.score !== null && song.score !== undefined).length;
         const rows = progress.songResults.map((song) => `<li><span>${esc(song.title)}${song.level ? ` · Lv. ${esc(song.level)}` : ''}</span><strong>${num(song.score)}</strong></li>`).join('');
         return `<section class="card tournament-card tournament-progress"><span class="tournament-kicker">YOUR STAGE PROGRESS</span><h3>${completed}/2 songs recorded</h3><ul>${rows}</ul><p class="tournament-muted">${progress.complete ? `Combined total: ${num(progress.total)}` : 'Your stage total appears after both song results are accepted.'}</p></section>`;
+    }
+    function renderUploadExample() {
+        return `<figure class="tournament-upload-guide"><div class="tournament-upload-guide-placeholder" role="img" aria-label="Square placeholder for a correct-versus-incorrect score submission example"><div class="tournament-upload-guide-correct"><strong>Correct submission</strong></div><div class="tournament-upload-guide-incorrect"><strong>Incorrect submission</strong></div><p>1:1 example image placeholder</p></div><figcaption>Correct vs. incorrect submission guide — image coming soon.</figcaption></figure>`;
     }
     function renderUpload(t, me) {
         if (!me) return '';
@@ -99,7 +111,7 @@
         }
         const canSubmit = kind === 'qualification' || (ddayReady && kind === 'preliminary') || (ddayReady && kind === 'match' && hasOpenMatch);
         const warning = kind === 'match' && ddayReady && !hasOpenMatch ? 'You do not have an open match result to submit right now.' : 'The organizer needs to reveal the two D-Day songs before preliminary or match submissions can be uploaded.';
-        return `<section class="card tournament-card"><span class="tournament-kicker">SCORE SUBMISSION</span><h2>${kind === 'qualification' ? 'Submit a qualification song result' : kind === 'preliminary' ? 'Submit a preliminary song result' : 'Submit a match song result'}</h2><p class="tournament-muted">${esc(songPrompt)} Submit one screenshot for one song at a time. It must clearly show your registered maimai username, song title, displayed chart level, and the main achievement percentage under ACHIEVEMENT. The username is checked case-insensitively against your registration. Only the main ACHIEVEMENT percentage is used; MY BEST is ignored. Unreadable or mismatched fields go to organizer review.</p>${canSubmit ? `<form id="tournament-upload-form" class="tournament-form-grid" data-kind="${kind}"><label>One song-result screenshot<input type="file" name="screenshot" accept="image/jpeg,image/png,image/webp" required></label>${matchOptions}<button type="submit" class="tournament-primary">Upload one song result</button></form>` : `<p class="tournament-warning">${esc(warning)}</p>`}</section>`;
+        return `<section class="card tournament-card"><span class="tournament-kicker">SCORE SUBMISSION</span><h2>${kind === 'qualification' ? 'Submit a qualification song result' : kind === 'preliminary' ? 'Submit a preliminary song result' : 'Submit a match song result'}</h2><p class="tournament-muted">${esc(songPrompt)} Submit one screenshot for one song at a time. It must clearly show your registered maimai username, song title, displayed chart level, and the main achievement percentage under ACHIEVEMENT.</p>${renderUploadExample()}${canSubmit ? `<form id="tournament-upload-form" class="tournament-form-grid" data-kind="${kind}"><label>One song-result screenshot<input type="file" name="screenshot" accept="image/jpeg,image/png,image/webp" required></label>${matchOptions}<button type="submit" class="tournament-primary">Upload one song result</button></form>` : `<p class="tournament-warning">${esc(warning)}</p>`}</section>`;
     }
     function renderAdminPending() {
         const rows = snapshot?.adminPending || [];
@@ -126,7 +138,7 @@
         content.innerHTML = `<section class="card tournament-hero"><div><span class="tournament-kicker">${esc(t.month || '')} · MAIMAI DX</span><h2>${esc(t.title)}</h2><p>${esc(status)}</p></div><div class="tournament-deadline"><small>Submission deadline</small><strong>${esc(deadlineText)}</strong></div></section>${admin}${me ? `<section class="tournament-player-banner"><span>Registered as <strong>${esc(me.username)}</strong></span><button type="button" id="tournament-copy-token">Copy player key</button></section>${renderStageProgress()}` : (t.status === 'open' && Number(t.submissionCloseAt) * 1000 >= Date.now() ? makeRegisterForm() : '')}${renderSongs(t)}${renderUpload(t, me)}${renderLeaderboard(t)}${renderGroups(t, players)}${renderBracket(t, players, me)}${t.champion ? '' : ''}`;
         const review = document.getElementById('tournament-review-list'); if (review) review.innerHTML = renderAdminPending();
         const deadlineInput = document.querySelector('#tournament-extend-form input[name="deadline"]');
-        if (deadlineInput && !deadlineInput.value) { const d = new Date(Number(t.submissionCloseAt) * 1000); d.setMinutes(d.getMinutes() - d.getTimezoneOffset()); deadlineInput.value = d.toISOString().slice(0, 16); }
+        if (deadlineInput && !deadlineInput.value) deadlineInput.value = wibDateTimeInput(t.submissionCloseAt);
         const qualificationSongsForm = document.getElementById('tournament-qualification-songs-form');
         if (qualificationSongsForm) {
             const labels = t.settings?.qualificationSongLabels || ['', ''];
@@ -172,6 +184,15 @@
             event.preventDefault(); const values = Object.fromEntries(new FormData(event.target).entries());
             try { await apiPost('update-qualification-songs', values); say('Qualification songs updated. Existing registrations and scores were kept.'); }
             catch (error) { say(error.message, 'is-error'); }
+        }
+        if (event.target.id === 'tournament-delete-form') {
+            event.preventDefault();
+            const form = event.target; const confirmation = new FormData(form).get('confirmation'); const button = form.querySelector('button[type="submit"]');
+            if (button?.disabled) return;
+            if (button) button.disabled = true;
+            try { await apiPost('delete-tournament', { confirmation }); say('Tournament deleted. You can create and launch the next edition.'); }
+            catch (error) { say(error.message, 'is-error'); }
+            finally { if (button) button.disabled = false; }
         }
     });
     document.addEventListener('click', async (event) => {

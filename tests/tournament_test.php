@@ -99,6 +99,17 @@ $state = tournament_default_state();
 $createdTournament = tournament_create($state, '2026-12', 12.8, 13.5, ['Qualifying Song A', 'Qualifying Song B']);
 check_true($state['activeId'] === $createdTournament['id'] && isset($state['tournaments'][$createdTournament['id']]), 'Tournament creation persists the new active tournament into the supplied state');
 check_true($createdTournament['settings']['qualificationSongLabels'] === ['Qualifying Song A', 'Qualifying Song B'], 'Tournament creation saves the two self-qualification song labels');
+$pendingDeleteImage = str_repeat('a', 24) . '.webp';
+$deleteState = ['activeId' => 'delete-me', 'tournaments' => ['delete-me' => ['id' => 'delete-me', 'participants' => ['player' => ['username' => 'Player']], 'submissions' => [['reviewImageFile' => $pendingDeleteImage]]], 'archive' => ['id' => 'archive', 'participants' => ['older-player' => ['username' => 'Older player']], 'submissions' => []]]];
+$wrongDeletePhraseRejected = false;
+try { tournament_delete_active($deleteState, tournament_delete_confirmation_phrase() . ' extra'); } catch (InvalidArgumentException $e) { $wrongDeletePhraseRejected = true; }
+check_true($wrongDeletePhraseRejected && $deleteState['activeId'] === 'delete-me' && isset($deleteState['tournaments']['delete-me']), 'Tournament deletion requires the exact typed confirmation and leaves data untouched on mismatch');
+$whitespaceDeletePhraseRejected = false;
+try { tournament_delete_active($deleteState, ' ' . tournament_delete_confirmation_phrase() . ' '); } catch (InvalidArgumentException $e) { $whitespaceDeletePhraseRejected = true; }
+check_true($whitespaceDeletePhraseRejected && $deleteState['activeId'] === 'delete-me', 'Tournament deletion rejects confirmation text with extra whitespace');
+$deletedReviewImages = tournament_delete_active($deleteState, tournament_delete_confirmation_phrase());
+check_true($deleteState['activeId'] === null && !isset($deleteState['tournaments']['delete-me']) && isset($deleteState['tournaments']['archive']), 'Confirmed deletion removes the active tournament and player data without deleting unrelated history');
+check_true($deletedReviewImages === [$pendingDeleteImage], 'Confirmed tournament deletion returns pending screenshot files for private cleanup');
 $tempScreenshot = tempnam($testDataDir, 'score-upload-');
 file_put_contents($tempScreenshot, base64_decode('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/xoUAAAAASUVORK5CYII='));
 $validatedScreenshot = tournament_validate_uploaded_image(['error' => UPLOAD_ERR_OK, 'size' => filesize($tempScreenshot), 'tmp_name' => $tempScreenshot]);
@@ -202,14 +213,33 @@ check_true(count($candidates) === 2, 'Song draw candidates filter by inclusive i
 check_true($candidates[0]['imageUrl'] === 'https://dp4p6x0xfi5o9.cloudfront.net/maimai/img/cover/a.png', 'Candidate jacket image URL uses the catalog cover path');
 check_true(tournament_version_label('PRiSM PLUS') === 'PRiSM+', 'Release version PLUS displays as a plus sign');
 
-// 1–32 registrants advance no more than 16 fully scored participants.
-$small = make_fake_tournament(32);
+// Qualification cutoffs follow 2–4 → 2, 5–8 → 4, 9–16 → 8, 17–31 → 16, and 32+ → 32.
+foreach ([1 => 0, 2 => 2, 4 => 2, 5 => 4, 8 => 4, 9 => 8, 16 => 8, 17 => 16, 31 => 16, 32 => 32, 33 => 32] as $registrants => $expectedCut) check_true(tournament_qualification_cutoff($registrants) === $expectedCut, "Registration cutoff at {$registrants} is {$expectedCut} qualifiers");
+foreach ([2 => 2, 9 => 8, 17 => 16] as $registrants => $expectedCut) {
+    $boundary = make_fake_tournament($registrants);
+    tournament_qualifier_snapshot($boundary);
+    check_true(count($boundary['qualifiedIds']) === $expectedCut && $boundary['status'] === 'bracket', "Freezing at {$registrants} registrants creates the {$expectedCut}-player knockout field");
+}
+$oneRegistrant = make_fake_tournament(1); $oneRegistrantRejected = false;
+try { tournament_qualifier_snapshot($oneRegistrant); } catch (DomainException $e) { $oneRegistrantRejected = true; }
+check_true($oneRegistrantRejected, 'Qualification cannot start with only one registrant');
+$fiveIncomplete = make_fake_tournament(5); $fiveIncomplete['submissions'] = array_slice($fiveIncomplete['submissions'], 0, 6); $fiveIncompleteRejected = false;
+try { tournament_qualifier_snapshot($fiveIncomplete); } catch (DomainException $e) { $fiveIncompleteRejected = true; }
+check_true($fiveIncompleteRejected, 'Five registrants need four fully scored players to fill the four-player advancement field');
+$five = make_fake_tournament(5);
+tournament_qualifier_snapshot($five);
+check_true(count($five['qualifiedIds']) === 4 && count($five['rounds'][0]) === 2, 'The advancement field expands to four after the fifth registration');
+$small = make_fake_tournament(31);
 tournament_qualifier_snapshot($small);
-check_true(count($small['qualifiedIds']) === 16, 'Exactly 16 highest-scoring players advance from 32 registrants');
-check_true($small['qualifiedIds'][0] === 'p032' && $small['qualifiedIds'][15] === 'p017', 'The 16-player cut follows descending combined per-song scores');
+check_true(count($small['qualifiedIds']) === 16, 'Exactly 16 highest-scoring players advance from 31 registrants');
+check_true($small['qualifiedIds'][0] === 'p031' && $small['qualifiedIds'][15] === 'p016', 'The 16-player cut follows descending combined per-song scores');
 check_true(count($small['rounds'][0]) === 8, 'A 16-player bracket begins with eight matches');
+$exactly32 = make_fake_tournament(32);
+tournament_qualifier_snapshot($exactly32);
+check_true(count($exactly32['qualifiedIds']) === 32 && $exactly32['status'] === 'preliminary', 'Exactly 32 registrants transition into the group preliminary');
+check_true(count($exactly32['groups']) === 8 && array_reduce($exactly32['groups'], fn($ok, $group) => $ok && count($group['playerIds']) === 4, true), 'Exactly 32 registrants fill eight groups of four');
 
-// 33+ registrants require 32 fully scored entrants and are assigned to eight groups of four.
+// 33+ registrants still require 32 fully scored entrants and are assigned to eight groups of four.
 $large = make_fake_tournament(40);
 $large['submissions'] = array_slice($large['submissions'], 0, 31);
 $gateThrown = false;

@@ -196,7 +196,7 @@ $firstAct = null; foreach ($state['waitlist'] as $p) { if (empty($p['afk'])) { $
                                 <form method="POST" onsubmit="return confirm('<?= sprintf($cap['admin_remove_confirm'], addslashes($p['name'])) ?>');"><input type="hidden" name="csrf_token" value="<?= get_csrf_token() ?>"><input type="hidden" name="action" value="remove_player"><input type="hidden" name="player_id" value="<?= $p['id'] ?>"><input type="hidden" name="return_to" value="?view=admin"><button type="submit" class="btn-leave btn-small"><?= $cap['remove_btn'] ?></button></form>
                             </div>
                             <div style="flex-basis:100%; display:flex; flex-direction:column; gap:4px; padding-top:8px; margin-top:6px; border-top:1px dashed var(--line);">
-                                <div style="font-size:0.85rem; color:var(--dim);"><?= $cap['queue_joined'] ?> <?= date('d M, H:i', $p['joined_at']) ?> &mdash; <span class="timer" style="color:var(--red);" data-start="<?= $isAfk ? ($p['afk_at'] ?? time()) : ($p['last_activity'] ?? $p['joined_at']) ?>" data-duration="<?= $isAfk ? 3600 : $config['kick_timeout'] ?>" data-prefix="<?= $isAfk ? 'AFK Kick: ' : $cap['queue_expires'] ?>"></span></div>
+                                <div style="font-size:0.85rem; color:var(--dim);"><?= $cap['queue_joined'] ?> <?= arcade_format_datetime_wib($p['joined_at']) ?> &mdash; <span class="timer" style="color:var(--red);" data-start="<?= $isAfk ? ($p['afk_at'] ?? time()) : ($p['last_activity'] ?? $p['joined_at']) ?>" data-duration="<?= $isAfk ? 3600 : $config['kick_timeout'] ?>" data-prefix="<?= $isAfk ? 'AFK Kick: ' : $cap['queue_expires'] ?>"></span></div>
                                 <?php if ($isFirst && isset($p['called_at'])): ?><div style="font-size: 0.9rem;"><span class="timer" style="color:var(--amber);" data-start="<?= $p['called_at'] ?>" data-duration="<?= $config['skip_timeout'] ?>" data-prefix="Skipping in: "></span></div><?php endif; ?>
                             </div>
                         </li>
@@ -313,7 +313,7 @@ $firstAct = null; foreach ($state['waitlist'] as $p) { if (empty($p['afk'])) { $
                         
                         <div style="flex-basis:100%; display:flex; flex-direction:column; gap:4px; padding-top:8px; margin-top:6px; border-top:1px dashed var(--line);">
                             <div style="font-size:0.85rem; color:var(--dim);">
-                                <?= $cap['queue_joined'] ?> <?= date('d M, H:i', $p['joined_at']) ?> &mdash; 
+                                <?= $cap['queue_joined'] ?> <?= arcade_format_datetime_wib($p['joined_at']) ?> &mdash;
                                 <span class="timer" style="color:var(--red);" data-start="<?= $isAfk ? ($p['afk_at'] ?? time()) : ($p['last_activity'] ?? $p['joined_at']) ?>" data-duration="<?= $isAfk ? 3600 : $config['kick_timeout'] ?>" data-prefix="<?= $isAfk ? 'AFK Kick: ' : $cap['queue_expires'] ?>"></span>
                             </div>
                             <?php if ($isFirst && isset($p['called_at'])): ?>
