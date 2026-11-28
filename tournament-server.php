@@ -333,7 +333,10 @@ function tournament_run_ocr($imagePath) {
     $isVisionProvider = in_array($provider, ['openai', 'deepseek'], true);
     $apiKey = $isDeepSeek ? (getenv('DEEPSEEK_API_KEY') ?: '') : (getenv('OPENAI_API_KEY') ?: '');
     if (!$isVisionProvider) return tournament_run_tesseract_ocr($imagePath);
-    if ($apiKey === '' || !function_exists('curl_init')) return tournament_run_tesseract_ocr($imagePath, 'Vision OCR is not configured; local OCR used.');
+    if ($apiKey === '' || !function_exists('curl_init')) {
+        error_log('Tournament vision OCR unavailable: ' . ($apiKey === '' ? 'provider API key is missing' : 'PHP cURL is unavailable') . '; using local OCR.');
+        return tournament_run_tesseract_ocr($imagePath, 'Vision OCR is not configured; local OCR used.');
+    }
     try {
         $mime = (new finfo(FILEINFO_MIME_TYPE))->file($imagePath);
         $imageData = base64_encode((string)file_get_contents($imagePath));
@@ -345,14 +348,22 @@ function tournament_run_ocr($imagePath) {
         ]];
         $ch = curl_init($base . '/chat/completions');
         curl_setopt_array($ch, [CURLOPT_POST => true, CURLOPT_RETURNTRANSFER => true, CURLOPT_CONNECTTIMEOUT => 8, CURLOPT_TIMEOUT => 25, CURLOPT_HTTPHEADER => ['Authorization: Bearer ' . $apiKey, 'Content-Type: application/json'], CURLOPT_POSTFIELDS => json_encode($payload)]);
-        $raw = curl_exec($ch); $status = (int)curl_getinfo($ch, CURLINFO_HTTP_CODE); curl_close($ch);
-        if (!is_string($raw) || $status < 200 || $status >= 300) return tournament_run_tesseract_ocr($imagePath, 'Vision OCR timed out or failed; local OCR used.');
+        $raw = curl_exec($ch); $status = (int)curl_getinfo($ch, CURLINFO_HTTP_CODE); $curlError = curl_error($ch); curl_close($ch);
+        if (!is_string($raw) || $status < 200 || $status >= 300) {
+            $details = $curlError !== '' ? 'cURL error: ' . $curlError : 'HTTP status: ' . $status;
+            error_log('Tournament vision OCR provider failed (' . $provider . '): ' . $details . '; using local OCR.');
+            return tournament_run_tesseract_ocr($imagePath, 'Vision OCR timed out or failed; local OCR used.');
+        }
         $decoded = json_decode($raw, true); $content = $decoded['choices'][0]['message']['content'] ?? '';
         $parsed = json_decode((string)$content, true);
-        if (!is_array($parsed)) return tournament_run_tesseract_ocr($imagePath, 'Vision OCR returned unreadable data; local OCR used.');
+        if (!is_array($parsed)) {
+            error_log('Tournament vision OCR provider returned invalid structured output (HTTP ' . $status . '); using local OCR.');
+            return tournament_run_tesseract_ocr($imagePath, 'Vision OCR returned unreadable data; local OCR used.');
+        }
         $scores = array_values(array_filter(array_map('floatval', $parsed['scores'] ?? []), 'is_finite'));
         return ['username' => (string)($parsed['username'] ?? ''), 'scores' => array_slice($scores, 0, 12), 'confidence' => max(0, min(1, (float)($parsed['confidence'] ?? 0))), 'text' => (string)($parsed['text'] ?? '')];
     } catch (Throwable $e) {
+        error_log('Tournament vision OCR exception (' . $provider . '): ' . get_class($e) . '; using local OCR.');
         return tournament_run_tesseract_ocr($imagePath, 'Vision OCR failed; local OCR used.');
     }
 }
