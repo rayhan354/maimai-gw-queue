@@ -22,6 +22,11 @@ $defaultMonth = $localNow->format('Y-m');
             <button type="submit" class="tournament-primary">Create monthly tournament</button>
         </form>
         <div id="tournament-admin-active" hidden>
+            <form id="tournament-qualification-songs-form" class="tournament-form-grid">
+                <label>Qualification song 1<input type="text" name="qualificationSong1" maxlength="80" required></label>
+                <label>Qualification song 2<input type="text" name="qualificationSong2" maxlength="80" required></label>
+                <button type="submit">Update qualification songs</button>
+            </form>
             <div class="tournament-admin-row">
                 <form id="tournament-extend-form" class="tournament-form-grid">
                     <label>Extend submission deadline to<input type="datetime-local" name="deadline" required></label>

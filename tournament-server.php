@@ -108,6 +108,13 @@ function tournament_create(&$state, $month, $minInternal, $maxInternal, $qualifi
     ];
     return $state['tournaments'][$id];
 }
+function tournament_update_qualification_songs(&$tournament, $song1, $song2) {
+    if (($tournament['status'] ?? '') !== 'open') throw new DomainException('Qualifier songs can only be changed before qualification is frozen.');
+    $labels = [tournament_safe_text($song1, 80), tournament_safe_text($song2, 80)];
+    if ($labels[0] === '' || $labels[1] === '') throw new InvalidArgumentException('Enter both qualification song names.');
+    $tournament['settings']['qualificationSongLabels'] = $labels;
+    return $labels;
+}
 function tournament_http_json($payload, $status = 200) {
     http_response_code($status); header('Content-Type: application/json; charset=utf-8'); header('Cache-Control: no-store, private'); header('X-Content-Type-Options: nosniff');
     echo json_encode($payload, JSON_UNESCAPED_SLASHES | JSON_INVALID_UTF8_SUBSTITUTE); exit;
@@ -489,7 +496,7 @@ function tournament_handle_api($isAdmin) {
     if (!function_exists('verify_csrf') || !verify_csrf($csrf)) tournament_http_error('Security check failed. Refresh and try again.', 403);
     $body = tournament_api_body(); $action = (string)($body['action'] ?? '');
     try {
-        if (in_array($action, ['register', 'extend-deadline', 'create-tournament', 'draw-candidates', 'reveal-songs', 'build-qualifiers', 'resolve-preliminary', 'review-submission', 'set-match-winner', 'refresh-catalog'], true) && !$isAdmin && $action !== 'register') tournament_http_error('Administrator access required.', 403);
+        if (in_array($action, ['register', 'extend-deadline', 'create-tournament', 'update-qualification-songs', 'draw-candidates', 'reveal-songs', 'build-qualifiers', 'resolve-preliminary', 'review-submission', 'set-match-winner', 'refresh-catalog'], true) && !$isAdmin && $action !== 'register') tournament_http_error('Administrator access required.', 403);
         if ($action === 'submit-score') {
             $state = tournament_data_transaction(fn(&$s) => $s); $t = tournament_active($state); if (!$t) throw new DomainException('There is no active tournament.');
             $player = tournament_active_participant($t, $token); if (!$player) throw new DomainException('Register first or recover your tournament player token.');
@@ -517,6 +524,10 @@ function tournament_handle_api($isAdmin) {
             if ($action === 'register') {
                 if (!$t) throw new DomainException('Registration has not opened yet.');
                 $created = tournament_create_registration($t, $body); tournament_store_active($s, $t); return ['ok' => true, 'participant' => $created['participant'], 'token' => $created['token']];
+            }
+            if ($action === 'update-qualification-songs') {
+                tournament_update_qualification_songs($t, $body['qualificationSong1'] ?? '', $body['qualificationSong2'] ?? '');
+                tournament_store_active($s, $t); return ['ok' => true];
             }
             if ($action === 'extend-deadline') {
                 if (($t['status'] ?? '') !== 'open') throw new DomainException('The deadline can only be extended before qualification is frozen.');

@@ -66,6 +66,16 @@ $playerRegistration = tournament_create_registration($createdTournament, ['name'
 $player = $createdTournament['participants'][$playerRegistration['participant']['id']];
 $qualificationSubmission = tournament_add_submission($createdTournament, $player, 'qualification', 'image-1', ['username' => 'mixeduser', 'scores' => [98, 99], 'confidence' => 0.9, 'text' => 'mixeduser'], 'image/png');
 check_true($qualificationSubmission['status'] === 'accepted' && $qualificationSubmission['total'] === 197.0, 'Case-insensitive high-confidence qualification OCR is accepted before the D-Day draw');
+$participantCountBeforeSongEdit = count($createdTournament['participants']); $submissionCountBeforeSongEdit = count($createdTournament['submissions']);
+$updatedSongLabels = tournament_update_qualification_songs($createdTournament, 'Test photo song', 'Other qualifier');
+check_true($updatedSongLabels === ['Test photo song', 'Other qualifier'] && $createdTournament['settings']['qualificationSongLabels'] === $updatedSongLabels, 'Organizer can update both active qualification song labels');
+check_true(count($createdTournament['participants']) === $participantCountBeforeSongEdit && count($createdTournament['submissions']) === $submissionCountBeforeSongEdit, 'Updating qualifier labels preserves tournament registrations and score submissions');
+$emptySongRejected = false;
+try { tournament_update_qualification_songs($createdTournament, '', 'Other qualifier'); } catch (InvalidArgumentException $e) { $emptySongRejected = true; }
+check_true($emptySongRejected, 'Qualifier label updates require both song names');
+$frozenSongRejected = false; $frozenTournament = $createdTournament; $frozenTournament['status'] = 'preliminary';
+try { tournament_update_qualification_songs($frozenTournament, 'Late change', 'Other qualifier'); } catch (DomainException $e) { $frozenSongRejected = true; }
+check_true($frozenSongRejected, 'Qualifier labels cannot change after qualification is frozen');
 $createdTournament['status'] = 'preliminary'; $createdTournament['qualifiedIds'] = [$player['id']];
 $preliminaryGate = false;
 try { tournament_add_submission($createdTournament, $player, 'preliminary', 'image-2', ['username' => 'MixEdUser', 'scores' => [98, 99], 'confidence' => 0.9], 'image/png'); } catch (DomainException $e) { $preliminaryGate = true; }

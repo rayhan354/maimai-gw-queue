@@ -117,6 +117,12 @@
         const review = document.getElementById('tournament-review-list'); if (review) review.innerHTML = renderAdminPending();
         const deadlineInput = document.querySelector('#tournament-extend-form input[name="deadline"]');
         if (deadlineInput && !deadlineInput.value) { const d = new Date(Number(t.submissionCloseAt) * 1000); d.setMinutes(d.getMinutes() - d.getTimezoneOffset()); deadlineInput.value = d.toISOString().slice(0, 16); }
+        const qualificationSongsForm = document.getElementById('tournament-qualification-songs-form');
+        if (qualificationSongsForm) {
+            const labels = t.settings?.qualificationSongLabels || ['', ''];
+            qualificationSongsForm.elements.namedItem('qualificationSong1').value = labels[0] || '';
+            qualificationSongsForm.elements.namedItem('qualificationSong2').value = labels[1] || '';
+        }
     }
     document.addEventListener('submit', async (event) => {
         if (event.target.id === 'tournament-register-form') {
@@ -138,6 +144,11 @@
         if (event.target.id === 'tournament-extend-form') {
             event.preventDefault(); const values = Object.fromEntries(new FormData(event.target).entries());
             try { await apiPost('extend-deadline', values); say('Submission deadline extended.'); }
+            catch (error) { say(error.message, 'is-error'); }
+        }
+        if (event.target.id === 'tournament-qualification-songs-form') {
+            event.preventDefault(); const values = Object.fromEntries(new FormData(event.target).entries());
+            try { await apiPost('update-qualification-songs', values); say('Qualification songs updated. Existing registrations and scores were kept.'); }
             catch (error) { say(error.message, 'is-error'); }
         }
     });
