@@ -17,7 +17,7 @@ $firstAct = null; foreach ($state['waitlist'] as $p) { if (empty($p['afk'])) { $
     <link rel="icon" href="data:image/svg+xml,<svg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 100 100%22><text y=%22.9em%22 font-size=%2290%22><?= $view === 'admin' ? $cap['admin_window_icon'] : $cap['window_icon'] ?></text></svg>">
     <link rel="stylesheet" href="style.css">
     <link rel="stylesheet" href="love-letter.css">
-    <link rel="stylesheet" href="tournament.css">
+    <link rel="stylesheet" href="tournament.css?v=<?= (int)@filemtime(__DIR__ . '/tournament.css') ?>">
     <style>
         .container { margin: 0 auto; width: 100%; padding: 0 12px; }
         .container-standard { max-width: 768px; } 
@@ -362,7 +362,7 @@ $firstAct = null; foreach ($state['waitlist'] as $p) { if (empty($p['afk'])) { $
     <script src="love-letter.js"></script>
     <?php endif; ?>
     <?php if ($view === 'tournament'): ?>
-    <script src="tournament.js"></script>
+    <script src="tournament.js?v=<?= (int)@filemtime(__DIR__ . '/tournament.js') ?>"></script>
     <?php endif; ?>
     <?php if ($view === 'admin' && $isAdmin): ?>
     <script src="love-letter-admin.js"></script>

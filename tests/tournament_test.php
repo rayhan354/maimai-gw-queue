@@ -19,17 +19,27 @@ function make_fake_tournament($count) {
     $t = [
         'id' => 'test', 'month' => '2026-01', 'title' => 'Test', 'status' => 'open',
         'createdAt' => time(), 'submissionCloseAt' => time() + 3600, 'deadlineExtensions' => [],
-        'settings' => ['internalMin' => 12.8, 'internalMax' => 13.5],
-        'participants' => [], 'submissions' => [], 'candidateSongs' => [], 'eventSongs' => [],
+        'settings' => ['internalMin' => 12.8, 'internalMax' => 13.5, 'qualificationSongLabels' => ['Qualifying Song A', 'Qualifying Song B']],
+        'participants' => [], 'submissions' => [], 'candidateSongs' => [],
+        'eventSongs' => [
+            ['id' => 'd1', 'title' => 'D-Day A', 'level' => '13', 'version' => 'PRiSM', 'difficulty' => 'MASTER', 'internalLevel' => 13.0, 'imageUrl' => 'https://example.test/a.png'],
+            ['id' => 'd2', 'title' => 'D-Day B', 'level' => '13+', 'version' => 'PRiSM+', 'difficulty' => 'MASTER', 'internalLevel' => 13.2, 'imageUrl' => 'https://example.test/b.png']
+        ],
         'qualificationOrder' => [], 'qualifiedIds' => [], 'groups' => [], 'preliminaryOrder' => [],
         'rounds' => [], 'thirdPlace' => null, 'championId' => null
     ];
     for ($i = 1; $i <= $count; $i++) {
         $id = sprintf('p%03d', $i);
         $t['participants'][$id] = ['id' => $id, 'name' => 'Player ' . $i, 'username' => 'User' . $i, 'usernameKey' => 'user' . $i, 'contact' => '', 'tokenHash' => hash('sha256', 'token-' . $i), 'registeredAt' => time()];
-        $t['submissions'][] = ['id' => 'q' . $i, 'participantId' => $id, 'kind' => 'qualification', 'status' => 'accepted', 'scores' => [$i, $i], 'total' => $i * 2, 'createdAt' => time() + $i];
+        foreach ([['Qualifying Song A', $i], ['Qualifying Song B', $i]] as $index => [$title, $score]) {
+            $t['submissions'][] = ['id' => 'q' . $i . '-' . ($index + 1), 'participantId' => $id, 'kind' => 'qualification', 'targetId' => 'qualification-' . ($index + 1), 'songTitle' => $title, 'songLevel' => '14+', 'score' => (float)$score, 'scores' => [(float)$score], 'total' => (float)$score, 'status' => 'accepted', 'createdAt' => time() + $i];
+        }
     }
     return $t;
+}
+function add_test_result(&$tournament, $participantId, $kind, $title, $level, $score, $matchId = '', $confidence = 0.95) {
+    $participant = $tournament['participants'][$participantId];
+    return tournament_add_submission($tournament, $participant, $kind, ['username' => $participant['username'], 'title' => $title, 'level' => $level, 'score' => $score, 'confidence' => $confidence, 'text' => $participant['username'] . ' ' . $title . ' Lv.' . $level . ' Achievement ' . $score . '%'], $matchId);
 }
 
 // Storage uses locked encrypted JSON and denies web access to its directory.
@@ -51,10 +61,19 @@ check_true($mar->format('Y-m-d') === '2026-03-13', 'March 2026 deadline accounts
 $extended = (new DateTimeImmutable('@' . tournament_parse_local_datetime('2026-01-09T18:30')))->setTimezone(tournament_timezone());
 check_true($extended->format('Y-m-d H:i') === '2026-01-09 18:30', 'Manual extension date/time is interpreted in the configured event timezone');
 
-// Username normalization and duplicate prevention are case-insensitive.
+// OCR verifies the visible username against registration and reads one labeled achievement score.
 check_true(tournament_name_key('  MiXeD   Name ') === 'mixed name', 'Username keys trim, collapse spaces and normalize case');
-check_true(tournament_text_contains_username('PLAYER NAME result', 'player name'), 'OCR text matches a complete username');
-check_true(!tournament_text_contains_username('Joanne score 100%', 'Ann'), 'OCR username matching does not accept a substring');
+check_true(tournament_text_contains_username('PLAYER NAME result', 'player name'), 'Username helper matches a complete case-insensitive username');
+check_true(!tournament_text_contains_username('Joanne score 100%', 'Ann'), 'Username helper does not accept a substring');
+check_true(tournament_ocr_username_matches('mIxEdUsEr', 'MixedUser'), 'Structured OCR username matching is case-insensitive');
+check_true(!tournament_ocr_username_matches('でびびび', '354△'), 'A misread username does not match the registered name');
+check_true(tournament_normalize_song_level('Lv. 14+') === '14+', 'Displayed chart level normalizes to 14+');
+check_true(tournament_ocr_score_from_text('ACHIEVEMENT 99.6811% MY BEST 98.0152%') === 99.6811, 'OCR returns the first percentage and ignores later MY BEST values');
+check_true(tournament_ocr_score_from_text('ACHIEVEMENT MY BEST 98.0152%') === null, 'OCR does not take a percentage when MY BEST appears before the first value');
+check_true(tournament_ocr_score_from_text('354△ 99.6811% 98.0152%') === 99.6811, 'OCR stops at the first percentage even when labels are missing');
+check_true(tournament_ocr_verified_score('354△ 99.6811% 98.0152%', 98.0152) === 99.6811, 'The structured model score cannot override the first percentage in OCR reading order');
+check_true(tournament_ocr_score_from_text('Player Song Lv.14 99.6811 % 98.0152%') === 99.6811, 'First-percentage parsing supports a separated percent sign and stops scanning afterward');
+check_true(tournament_ocr_title_from_text('LAMIA Lv. 14+ Achievement 99.6811%', [['title' => 'LAMIA'], ['title' => 'Other Song']]) === 'LAMIA', 'OCR title extraction identifies the configured LAMIA song title');
 $registration = make_fake_tournament(0);
 $first = tournament_create_registration($registration, ['name' => 'Alex', 'username' => 'MixEdUser']);
 $duplicateThrown = false;
@@ -72,8 +91,50 @@ check_true($validatedScreenshot === $tempScreenshot && is_file($tempScreenshot) 
 unlink($tempScreenshot);
 $playerRegistration = tournament_create_registration($createdTournament, ['name' => 'Alex', 'username' => 'MixEdUser', 'contact' => 'private contact']);
 $player = $createdTournament['participants'][$playerRegistration['participant']['id']];
-$qualificationSubmission = tournament_add_submission($createdTournament, $player, 'qualification', ['username' => 'mixeduser', 'scores' => [98, 99], 'confidence' => 0.9, 'text' => 'mixeduser']);
-check_true($qualificationSubmission['status'] === 'accepted' && $qualificationSubmission['total'] === 197.0, 'Case-insensitive high-confidence qualification OCR is accepted before the D-Day draw');
+$qualificationSubmission = add_test_result($createdTournament, $player['id'], 'qualification', 'Qualifying Song A', '14+', 99.6811);
+check_true($qualificationSubmission['status'] === 'accepted' && $qualificationSubmission['score'] === 99.6811 && $qualificationSubmission['songTitle'] === 'Qualifying Song A', 'One high-confidence title/level/score screenshot is accepted for its matching song');
+$partial = tournament_best_qualification($createdTournament, $player['id']);
+check_true(!$partial['complete'] && $partial['scores'] === [99.6811, null] && $partial['total'] === null && $partial['songResults'][0]['level'] === '14+', 'A single song result retains its title, detected level, score, and incomplete two-song total');
+$secondQualification = add_test_result($createdTournament, $player['id'], 'qualification', 'Qualifying Song B', '14+', 98.1234);
+$complete = tournament_best_qualification($createdTournament, $player['id']);
+check_true($secondQualification['status'] === 'accepted' && $complete['complete'] && abs($complete['total'] - 197.8045) < 0.00001, 'Two separate qualification screenshots combine into the stage total');
+add_test_result($createdTournament, $player['id'], 'qualification', 'Qualifying Song A', '14+', 95.0);
+check_true(tournament_best_qualification($createdTournament, $player['id'])['scores'][0] === 99.6811, 'Only the participant’s best accepted score per song is used');
+$wrongTitle = add_test_result($createdTournament, $player['id'], 'qualification', 'Wrong Song', '14+', 99.9);
+check_true($wrongTitle['status'] === 'pending', 'An OCR title that is not one of the stage songs is sent to review');
+$wrongUsername = tournament_add_submission($createdTournament, $player, 'qualification', ['username' => 'でびびび', 'title' => 'Qualifying Song A', 'level' => '14+', 'score' => 99.9, 'confidence' => 0.99, 'text' => 'でびびび Qualifying Song A Lv.14+ ACHIEVEMENT 99.9%']);
+check_true($wrongUsername['status'] === 'pending' && !$wrongUsername['usernameMatches'] && $wrongUsername['ocrUsername'] === 'でびびび', 'A screenshot with a username that does not match registration is routed to review');
+$reviewScreenshot = tempnam($testDataDir, 'review-upload-');
+file_put_contents($reviewScreenshot, base64_decode('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/xoUAAAAASUVORK5CYII='));
+$reviewFilename = tournament_store_pending_review_image($createdTournament, $wrongTitle['id'], $reviewScreenshot);
+unlink($reviewScreenshot);
+$reviewPath = $testDataDir . '/review-images/' . $reviewFilename;
+check_true($reviewFilename !== '' && is_file($reviewPath) && (fileperms($reviewPath) & 0777) === 0600, 'Pending screenshots are stored under a random name with private file permissions');
+check_true(str_contains((string)file_get_contents($testDataDir . '/review-images/.htaccess'), 'Require all denied'), 'Pending screenshot storage denies direct Apache access');
+$reviewImage = tournament_find_pending_review_image($createdTournament, $wrongTitle['id']);
+check_true($reviewImage === ['filename' => $reviewFilename], 'Only a pending submission resolves to its privately stored image');
+$pendingState = ['activeId' => $createdTournament['id'], 'tournaments' => [$createdTournament['id'] => $createdTournament]];
+$adminQueue = tournament_public_state($pendingState, true, '');
+$publicQueue = tournament_public_state($pendingState, false, '');
+check_true($adminQueue['adminPending'][0]['imageUrl'] === '?api=tournament-review-image&id=' . $wrongTitle['id'], 'Admin review summaries include a protected image endpoint URL');
+check_true($adminQueue['adminPending'][1]['ocrUsername'] === 'でびびび' && !$adminQueue['adminPending'][1]['usernameMatches'], 'Admin review summaries expose the OCR username mismatch beside the registered identity');
+check_true($publicQueue['adminPending'] === [], 'Public tournament state does not expose the pending review image URL');
+$wrongTitleIndex = array_search($wrongTitle['id'], array_column($createdTournament['submissions'], 'id'), true);
+$reviewed = $createdTournament['submissions'][$wrongTitleIndex];
+tournament_accept_reviewed_submission($createdTournament, $reviewed, ['songTitle' => 'Qualifying Song A', 'songLevel' => '14+', 'score' => 99.0]);
+check_true(tournament_find_pending_review_image(['submissions' => [$reviewed]], $wrongTitle['id']) === null, 'Accepted results no longer resolve through the pending-image access lookup');
+check_true(tournament_delete_review_image($reviewFilename) && !file_exists($reviewPath), 'Review image can be deleted after the organizer accepts or rejects its result');
+check_true($reviewed['status'] === 'accepted' && $reviewed['songTitle'] === 'Qualifying Song A' && $reviewed['score'] === 99.0, 'Organizer can correct one pending result’s title, level, and single score');
+$rejectedSubmission = add_test_result($createdTournament, $player['id'], 'qualification', 'Another Wrong Song', '14+', 99.8);
+$rejectScreenshot = tempnam($testDataDir, 'review-reject-');
+file_put_contents($rejectScreenshot, base64_decode('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/xoUAAAAASUVORK5CYII='));
+$rejectedFilename = tournament_store_pending_review_image($createdTournament, $rejectedSubmission['id'], $rejectScreenshot);
+unlink($rejectScreenshot);
+$rejectedPath = $testDataDir . '/review-images/' . $rejectedFilename;
+$rejectedIndex = array_key_last($createdTournament['submissions']);
+$createdTournament['submissions'][$rejectedIndex]['status'] = 'rejected';
+check_true(tournament_find_pending_review_image($createdTournament, $rejectedSubmission['id']) === null, 'Rejected results no longer resolve through the pending-image access lookup');
+check_true(tournament_delete_review_image($rejectedFilename) && !file_exists($rejectedPath), 'Rejected review screenshots are deleted from private storage');
 check_true(!array_key_exists('imageId', $qualificationSubmission) && !array_key_exists('imageMime', $qualificationSubmission), 'Score submission records retain OCR results but no image reference');
 $participantCountBeforeSongEdit = count($createdTournament['participants']); $submissionCountBeforeSongEdit = count($createdTournament['submissions']);
 $updatedSongLabels = tournament_update_qualification_songs($createdTournament, 'Test photo song', 'Other qualifier');
@@ -87,19 +148,26 @@ try { tournament_update_qualification_songs($frozenTournament, 'Late change', 'O
 check_true($frozenSongRejected, 'Qualifier labels cannot change after qualification is frozen');
 $createdTournament['status'] = 'preliminary'; $createdTournament['qualifiedIds'] = [$player['id']];
 $preliminaryGate = false;
-try { tournament_add_submission($createdTournament, $player, 'preliminary', ['username' => 'MixEdUser', 'scores' => [98, 99], 'confidence' => 0.9]); } catch (DomainException $e) { $preliminaryGate = true; }
+try { add_test_result($createdTournament, $player['id'], 'preliminary', 'D-Day A', '13', 98); } catch (DomainException $e) { $preliminaryGate = true; }
 check_true($preliminaryGate, 'Preliminary submissions are blocked until the two D-Day songs are revealed');
 $createdTournament['eventSongs'] = [
     ['id' => 'd1', 'title' => 'D-Day A', 'level' => '13', 'version' => 'PRiSM', 'difficulty' => 'MASTER', 'internalLevel' => 13.0, 'imageUrl' => 'https://example.test/a.png'],
     ['id' => 'd2', 'title' => 'D-Day B', 'level' => '13+', 'version' => 'PRiSM+', 'difficulty' => 'MASTER', 'internalLevel' => 13.2, 'imageUrl' => 'https://example.test/b.png']
 ];
 $createdTournament['candidateSongs'] = [['id' => 'candidate-1', 'imageUrl' => 'https://example.test/jacket.png', 'title' => 'Hidden title', 'level' => '13+', 'internalLevel' => 13.2]];
-$preliminarySubmission = tournament_add_submission($createdTournament, $player, 'preliminary', ['username' => 'MIXEDUSER', 'scores' => [98, 99], 'confidence' => 0.9]);
-check_true($preliminarySubmission['status'] === 'accepted', 'Preliminary submissions accept after the D-Day song reveal');
+$preliminaryA = add_test_result($createdTournament, $player['id'], 'preliminary', 'D-Day A', '13', 98.0);
+$preliminaryB = add_test_result($createdTournament, $player['id'], 'preliminary', 'D-Day B', '13+', 99.0);
+check_true($preliminaryA['status'] === 'accepted' && $preliminaryB['status'] === 'accepted' && tournament_accepted_kind_score($createdTournament, $player['id'], 'preliminary')['total'] === 197.0, 'Preliminary results accept as two separate screenshots and aggregate');
+$wrongLevel = add_test_result($createdTournament, $player['id'], 'preliminary', 'D-Day A', '13+', 99.0);
+check_true($wrongLevel['status'] === 'pending', 'A title match with the wrong displayed chart level is sent to review');
+$reviewedLevel = $wrongLevel;
+tournament_accept_reviewed_submission($createdTournament, $reviewedLevel, ['songTitle' => 'D-Day A', 'songLevel' => '13', 'score' => 98.5]);
+check_true($reviewedLevel['status'] === 'accepted' && $reviewedLevel['songLevel'] === '13', 'Admin review enforces the selected song’s displayed level');
 $public = tournament_public_state(['activeId' => $createdTournament['id'], 'tournaments' => [$createdTournament['id'] => $createdTournament]], false, $playerRegistration['token']);
 check_true(!isset($public['tournament']['participants'][0]['contact']) && !isset($public['tournament']['participants'][0]['tokenHash']), 'Public tournament state does not expose contact information or player-token hashes');
 check_true(array_keys($public['tournament']['candidateSongs'][0]) === ['id', 'imageUrl'], 'Unrevealed candidates expose only their jacket images');
 check_true(array_keys($public['tournament']['eventSongs'][0]) === ['id', 'title', 'level', 'version', 'imageUrl'], 'Revealed songs expose the jacket, title, displayed level, and release version');
+check_true($public['stageProgress']['complete'] && count($public['stageProgress']['songResults']) === 2, 'Participant state exposes both per-song results and stage completion progress');
 
 // Filtered song candidates use the internal level, keep distinct songs, and expose jacket URLs.
 $catalog = ['songs' => [
@@ -113,56 +181,85 @@ check_true(count($candidates) === 2, 'Song draw candidates filter by inclusive i
 check_true($candidates[0]['imageUrl'] === 'https://dp4p6x0xfi5o9.cloudfront.net/maimai/img/cover/a.png', 'Candidate jacket image URL uses the catalog cover path');
 check_true(tournament_version_label('PRiSM PLUS') === 'PRiSM+', 'Release version PLUS displays as a plus sign');
 
-// 1–32 registrants advance no more than 16 scored participants.
+// 1–32 registrants advance no more than 16 fully scored participants.
 $small = make_fake_tournament(32);
 tournament_qualifier_snapshot($small);
 check_true(count($small['qualifiedIds']) === 16, 'Exactly 16 highest-scoring players advance from 32 registrants');
-check_true($small['qualifiedIds'][0] === 'p032' && $small['qualifiedIds'][15] === 'p017', 'The 16-player cut follows descending accepted scores');
+check_true($small['qualifiedIds'][0] === 'p032' && $small['qualifiedIds'][15] === 'p017', 'The 16-player cut follows descending combined per-song scores');
 check_true(count($small['rounds'][0]) === 8, 'A 16-player bracket begins with eight matches');
 
-// 33+ registrants require 32 scored entrants and are assigned to eight groups of four.
+// 33+ registrants require 32 fully scored entrants and are assigned to eight groups of four.
 $large = make_fake_tournament(40);
 $large['submissions'] = array_slice($large['submissions'], 0, 31);
 $gateThrown = false;
 try { tournament_qualifier_snapshot($large); } catch (DomainException $e) { $gateThrown = true; }
-check_true($gateThrown, 'Expanded qualification cannot create undersized groups with fewer than 32 accepted scores');
+check_true($gateThrown, 'Expanded qualification cannot create undersized groups before 32 players have both song results');
 $large = make_fake_tournament(40);
 tournament_qualifier_snapshot($large);
 check_true(count($large['qualifiedIds']) === 32, '33+ registrants advance the 32 highest-scoring qualification entries');
 check_true(count($large['groups']) === 8 && array_reduce($large['groups'], fn($ok, $group) => $ok && count($group['playerIds']) === 4, true), '32 entrants fill eight groups of four');
 
 // Preliminary ranking advances the overall top eight and randomizes the bracket positions.
-foreach ($large['qualifiedIds'] as $i => $id) $large['submissions'][] = ['id' => 'pre' . $i, 'participantId' => $id, 'kind' => 'preliminary', 'status' => 'accepted', 'scores' => [$i, $i], 'total' => $i * 2, 'createdAt' => time() + $i];
+foreach ($large['qualifiedIds'] as $i => $id) {
+    add_test_result($large, $id, 'preliminary', 'D-Day A', '13', (float)$i);
+    add_test_result($large, $id, 'preliminary', 'D-Day B', '13+', (float)$i);
+}
 tournament_resolve_preliminary($large);
 $roundOneIds = [];
 foreach ($large['rounds'][0] as $match) { $roundOneIds[] = $match['player1Id']; $roundOneIds[] = $match['player2Id']; }
 $roundOneIds = array_values(array_filter($roundOneIds)); sort($roundOneIds);
 $expectedTop8 = array_slice($large['preliminaryOrder'], 0, 8); sort($expectedTop8);
-check_true(count($large['rounds'][0]) === 4 && $roundOneIds === $expectedTop8, 'Overall top eight enter four randomized quarter-final matches');
+check_true(count($large['rounds'][0]) === 4 && $roundOneIds === $expectedTop8, 'Overall top eight enter four randomized quarter-final matches only after each has two results');
 
-// Match scores advance winners; semifinal losers get a third-place match that remains playable after the final.
+// Match totals remain unset after a single song result and winners wait for both players’ two results.
 $knockout = make_fake_tournament(8);
 $knockout['status'] = 'bracket';
 [$knockout['rounds']] = tournament_make_bracket($knockout, array_keys($knockout['participants']), true);
-foreach ($knockout['rounds'][0] as $match) tournament_set_match_result($knockout, $match['id'], $match['player1Id']);
+$firstMatch = $knockout['rounds'][0][0];
+$p1 = $firstMatch['player1Id']; $p2 = $firstMatch['player2Id'];
+add_test_result($knockout, $p1, 'match', 'D-Day A', '13', 98.0, $firstMatch['id']);
+check_true($knockout['rounds'][0][0]['status'] === 'ready' && $knockout['rounds'][0][0]['scores'][$p1]['total'] === null, 'One screenshot does not decide a match or complete the player total');
+add_test_result($knockout, $p2, 'match', 'D-Day A', '13', 97.0, $firstMatch['id']);
+check_true($knockout['rounds'][0][0]['status'] === 'ready' && empty($knockout['rounds'][0][0]['winnerId']), 'Both players need their second song result before a match can be decided');
+add_test_result($knockout, $p1, 'match', 'D-Day B', '13+', 98.0, $firstMatch['id']);
+check_true($knockout['rounds'][0][0]['status'] === 'ready', 'One player’s two-song total is insufficient while the opponent is incomplete');
+add_test_result($knockout, $p2, 'match', 'D-Day B', '13+', 97.0, $firstMatch['id']);
+check_true($knockout['rounds'][0][0]['winnerId'] === $p1 && $knockout['rounds'][0][0]['scores'][$p1]['total'] === 196.0, 'Match winner is chosen from the combined total after four individual screenshots');
+foreach (array_slice($knockout['rounds'][0], 1) as $match) {
+    foreach ([$match['player1Id'], $match['player2Id']] as $index => $id) {
+        $score = 98.0 - $index;
+        add_test_result($knockout, $id, 'match', 'D-Day A', '13', $score, $match['id']);
+        add_test_result($knockout, $id, 'match', 'D-Day B', '13+', $score, $match['id']);
+    }
+}
 foreach ($knockout['rounds'][1] as $match) tournament_set_match_result($knockout, $match['id'], $match['player1Id']);
 check_true($knockout['thirdPlace'] !== null && $knockout['thirdPlace']['status'] === 'ready', 'Both semifinal losers receive a third-place match');
 $final = $knockout['rounds'][2][0];
 tournament_set_match_result($knockout, $final['id'], $final['player1Id']);
 check_true($knockout['status'] === 'bracket', 'The tournament stays active until its pending third-place battle finishes');
 $third = $knockout['thirdPlace'];
-tournament_record_match_score($knockout, 'third-place', $third['player1Id'], ['id' => 't1', 'scores' => [98, 98], 'total' => 196]);
-tournament_record_match_score($knockout, 'third-place', $third['player2Id'], ['id' => 't2', 'scores' => [97, 97], 'total' => 194]);
-check_true($knockout['thirdPlace']['winnerId'] === $third['player1Id'], 'Third-place score submissions decide the winner');
+foreach ([$third['player1Id'], $third['player2Id']] as $index => $id) {
+    add_test_result($knockout, $id, 'match', 'D-Day A', '13', 98.0 - $index, 'third-place');
+    add_test_result($knockout, $id, 'match', 'D-Day B', '13+', 98.0 - $index, 'third-place');
+}
+check_true($knockout['thirdPlace']['winnerId'] === $third['player1Id'], 'Third-place battle is decided from the two separate song scores');
 check_true($knockout['status'] === 'complete', 'Tournament completes after champion and third place are decided');
 
-// Tie handling routes equal totals to an explicit organizer decision.
+// Tie handling routes equal combined totals to an explicit organizer decision.
 $tie = make_fake_tournament(2);
 $tie['rounds'] = [[['id' => 'r1m1', 'round' => 1, 'index' => 0, 'player1Id' => 'p001', 'player2Id' => 'p002', 'scores' => [], 'winnerId' => null, 'status' => 'ready']]];
-tournament_record_match_score($tie, 'r1m1', 'p001', ['id' => 'a', 'scores' => [99, 99], 'total' => 198]);
-tournament_record_match_score($tie, 'r1m1', 'p002', ['id' => 'b', 'scores' => [100, 98], 'total' => 198]);
-check_true($tie['rounds'][0][0]['status'] === 'awaiting_admin', 'Tied match scores require an organizer decision');
+foreach ([['p001', 99.0, 99.0], ['p002', 100.0, 98.0]] as [$id, $a, $b]) {
+    add_test_result($tie, $id, 'match', 'D-Day A', '13', $a, 'r1m1');
+    add_test_result($tie, $id, 'match', 'D-Day B', '13+', $b, 'r1m1');
+}
+check_true($tie['rounds'][0][0]['status'] === 'awaiting_admin', 'Tied combined match totals require an organizer decision');
 tournament_set_match_result($tie, 'r1m1', 'p002');
 check_true($tie['rounds'][0][0]['winnerId'] === 'p002', 'Organizer can resolve a tied match');
+
+// Legacy accepted pair records remain readable as a migration path.
+$legacy = make_fake_tournament(1);
+$legacy['submissions'] = [['id' => 'legacy', 'participantId' => 'p001', 'kind' => 'qualification', 'status' => 'accepted', 'scores' => [88.5, 91.25], 'total' => 179.75, 'createdAt' => time()]];
+$legacyResult = tournament_best_qualification($legacy, 'p001');
+check_true($legacyResult['complete'] && $legacyResult['scores'] === [88.5, 91.25] && $legacyResult['total'] === 179.75, 'Existing accepted two-score submissions remain aggregatable during migration');
 
 echo "OK: {$assertions} tournament regression assertions passed.\n";

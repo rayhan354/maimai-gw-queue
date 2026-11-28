@@ -28,6 +28,10 @@ function tournament_text_contains_username($text, $username) {
     if ($needle === '' || $haystack === '') return false;
     return (bool)preg_match('/(?<![\p{L}\p{N}_])' . preg_quote($needle, '/') . '(?![\p{L}\p{N}_])/u', $haystack);
 }
+function tournament_ocr_username_matches($recognizedUsername, $registeredUsername) {
+    $recognized = tournament_name_key($recognizedUsername); $registered = tournament_name_key($registeredUsername);
+    return $recognized !== '' && $registered !== '' && $recognized === $registered;
+}
 function tournament_safe_text($value, $max = 80) {
     $value = trim(preg_replace('/[\x00-\x1F\x7F]/u', '', (string)$value));
     if (function_exists('mb_substr')) return mb_substr($value, 0, $max, 'UTF-8');
@@ -178,19 +182,65 @@ function tournament_version_label($version) { return preg_replace('/\s+PLUS$/i',
 function tournament_player_public($player) {
     return ['id' => $player['id'], 'name' => $player['name'], 'username' => $player['username'], 'registeredAt' => $player['registeredAt']];
 }
-function tournament_best_qualification($tournament, $playerId) {
-    $best = null;
-    foreach (($tournament['submissions'] ?? []) as $submission) {
-        if (($submission['participantId'] ?? '') !== $playerId || ($submission['kind'] ?? '') !== 'qualification' || ($submission['status'] ?? '') !== 'accepted') continue;
-        if ($best === null || ($submission['total'] ?? -1) > ($best['total'] ?? -1)) $best = $submission;
+function tournament_song_key($title) {
+    $title = trim((string)$title);
+    if (class_exists('Normalizer')) $title = Normalizer::normalize($title, Normalizer::FORM_KC) ?: $title;
+    $title = tournament_name_key($title);
+    return preg_replace('/[\p{Z}\s]+/u', '', $title) ?: '';
+}
+function tournament_normalize_song_level($level) {
+    $level = trim((string)$level);
+    if (!preg_match('/(?:lv\.?\s*)?(\d{1,2})\s*(\+|plus)?/iu', $level, $match)) return '';
+    return $match[1] . (!empty($match[2]) ? '+' : '');
+}
+function tournament_stage_songs($tournament, $kind) {
+    if ($kind === 'qualification') {
+        $labels = array_values($tournament['settings']['qualificationSongLabels'] ?? []);
+        return array_map(fn($title, $index) => ['id' => 'qualification-' . ($index + 1), 'title' => (string)$title, 'level' => ''], $labels, array_keys($labels));
     }
-    return $best;
+    return array_values($tournament['eventSongs'] ?? []);
+}
+function tournament_match_song_target($targets, $title) {
+    $key = tournament_song_key($title);
+    if ($key === '') return null;
+    $matches = array_values(array_filter($targets, fn($target) => tournament_song_key($target['title'] ?? '') === $key));
+    return count($matches) === 1 ? $matches[0] : null;
+}
+function tournament_aggregate_song_scores($tournament, $playerId, $kind, $matchId = '') {
+    $targets = tournament_stage_songs($tournament, $kind);
+    $results = array_map(fn($target) => ['targetId' => $target['id'] ?? '', 'title' => (string)($target['title'] ?? ''), 'level' => (string)($target['level'] ?? ''), 'score' => null, 'submissionId' => null], $targets);
+    foreach (($tournament['submissions'] ?? []) as $submission) {
+        if (($submission['participantId'] ?? '') !== $playerId || ($submission['kind'] ?? '') !== $kind || ($submission['status'] ?? '') !== 'accepted') continue;
+        if ($kind === 'match' && (string)($submission['matchId'] ?? '') !== (string)$matchId) continue;
+        $entries = [];
+        if (isset($submission['score']) && is_numeric($submission['score'])) {
+            $target = tournament_match_song_target($targets, $submission['songTitle'] ?? '');
+            if ($target) foreach ($targets as $index => $candidate) if (($candidate['id'] ?? '') === ($target['id'] ?? '') || tournament_song_key($candidate['title'] ?? '') === tournament_song_key($target['title'] ?? '')) { $entries[] = [$index, (float)$submission['score']]; break; }
+        } elseif (is_array($submission['scores'] ?? null)) {
+            // Keep old two-score submissions readable while existing local tournament data is migrated naturally.
+            foreach (array_slice(array_values($submission['scores']), 0, count($targets)) as $index => $score) if (is_numeric($score)) $entries[] = [$index, (float)$score];
+        }
+        foreach ($entries as [$index, $score]) if ($score >= 0 && $score <= 101 && isset($results[$index]) && ($results[$index]['score'] === null || $score > $results[$index]['score'])) {
+            $results[$index]['score'] = round($score, 4);
+            $results[$index]['submissionId'] = $submission['id'] ?? null;
+            if (!empty($submission['songLevel'])) $results[$index]['level'] = (string)$submission['songLevel'];
+            if (isset($submission['createdAt'])) $results[$index]['createdAt'] = $submission['createdAt'];
+        }
+    }
+    $scores = array_column($results, 'score');
+    $complete = count($results) > 0 && !in_array(null, $scores, true);
+    $createdAt = 0;
+    foreach ($results as $result) if ($result['score'] !== null) $createdAt = max($createdAt, (int)($result['createdAt'] ?? 0));
+    return ['songResults' => $results, 'scores' => $scores, 'total' => $complete ? round(array_sum($scores), 4) : null, 'complete' => $complete, 'createdAt' => $createdAt ?: null];
+}
+function tournament_best_qualification($tournament, $playerId) {
+    return tournament_aggregate_song_scores($tournament, $playerId, 'qualification');
 }
 function tournament_leaderboard($tournament) {
     $rows = [];
     foreach (($tournament['participants'] ?? []) as $player) {
         $best = tournament_best_qualification($tournament, $player['id']);
-        $rows[] = ['id' => $player['id'], 'name' => $player['name'], 'username' => $player['username'], 'scores' => $best['scores'] ?? [], 'total' => $best['total'] ?? null, 'submittedAt' => $best['createdAt'] ?? null];
+        $rows[] = ['id' => $player['id'], 'name' => $player['name'], 'username' => $player['username'], 'scores' => $best['scores'], 'songResults' => $best['songResults'], 'total' => $best['total'], 'submittedAt' => $best['createdAt']];
     }
     usort($rows, function ($a, $b) { if ($a['total'] === null && $b['total'] !== null) return 1; if ($b['total'] === null && $a['total'] !== null) return -1; return (($b['total'] ?? -1) <=> ($a['total'] ?? -1)) ?: (($a['submittedAt'] ?? PHP_INT_MAX) <=> ($b['submittedAt'] ?? PHP_INT_MAX)); });
     foreach ($rows as $i => &$row) $row['rank'] = $i + 1; unset($row);
@@ -280,35 +330,58 @@ function tournament_set_match_result(&$tournament, $matchId, $winnerId) {
     throw new InvalidArgumentException('Match not found.');
 }
 function tournament_record_match_score(&$tournament, $matchId, $participantId, $submission) {
-    if (($tournament['thirdPlace']['id'] ?? '') === $matchId) {
-        $tournament['thirdPlace']['scores'][$participantId] = ['values' => $submission['scores'], 'total' => $submission['total'], 'submissionId' => $submission['id']];
-        $match = $tournament['thirdPlace'];
-    } else {
+    if (($tournament['thirdPlace']['id'] ?? '') === $matchId) $match = $tournament['thirdPlace'];
+    else {
         $found = null;
         foreach (($tournament['rounds'] ?? []) as $ri => $round) foreach ($round as $mi => $candidate) if (($candidate['id'] ?? '') === $matchId) { $found = [$ri, $mi]; break 2; }
         if ($found === null) throw new InvalidArgumentException('Match not found.');
-        [$ri, $mi] = $found;
-        $tournament['rounds'][$ri][$mi]['scores'][$participantId] = ['values' => $submission['scores'], 'total' => $submission['total'], 'submissionId' => $submission['id']];
-        $match = $tournament['rounds'][$ri][$mi];
+        [$ri, $mi] = $found; $match = $tournament['rounds'][$ri][$mi];
     }
     if (!in_array($participantId, [$match['player1Id'] ?? null, $match['player2Id'] ?? null], true)) throw new InvalidArgumentException('This participant is not in the match.');
+    $playerResult = tournament_aggregate_song_scores($tournament, $participantId, 'match', $matchId);
+    $scoreRecord = ['values' => $playerResult['scores'], 'songs' => $playerResult['songResults'], 'total' => $playerResult['total'], 'complete' => $playerResult['complete']];
+    if (($tournament['thirdPlace']['id'] ?? '') === $matchId) $tournament['thirdPlace']['scores'][$participantId] = $scoreRecord;
+    else $tournament['rounds'][$ri][$mi]['scores'][$participantId] = $scoreRecord;
+    if (!$playerResult['complete']) return;
     $player1 = $match['player1Id'] ?? ''; $player2 = $match['player2Id'] ?? '';
-    if (!empty($match['scores'][$player1]) && !empty($match['scores'][$player2])) {
-        $score1 = $match['scores'][$player1]['total']; $score2 = $match['scores'][$player2]['total'];
-        if ($score1 === $score2) {
+    $player1Result = tournament_aggregate_song_scores($tournament, $player1, 'match', $matchId);
+    $player2Result = tournament_aggregate_song_scores($tournament, $player2, 'match', $matchId);
+    if ($player1Result['complete'] && $player2Result['complete']) {
+        if ($player1Result['total'] === $player2Result['total']) {
             if (($tournament['thirdPlace']['id'] ?? '') === $matchId) $tournament['thirdPlace']['status'] = 'awaiting_admin';
             else $tournament['rounds'][$ri][$mi]['status'] = 'awaiting_admin';
-        } else tournament_set_match_result($tournament, $matchId, $score1 > $score2 ? $player1 : $player2);
+        } else tournament_set_match_result($tournament, $matchId, $player1Result['total'] > $player2Result['total'] ? $player1 : $player2);
     }
 }
 function tournament_extract_score_values($text) {
-    $out = [];
-    if (preg_match_all('/(?<![\d.])(100(?:\.\d{1,4})?|\d{1,2}(?:\.\d{1,4})?)\s*%/u', $text, $matches)) foreach ($matches[1] as $v) $out[] = (float)$v;
-    if (!$out && preg_match_all('/(?<!\d)(\d{1,3}(?:,\d{3}){1,2})(?!\d)/u', $text, $matches)) foreach ($matches[1] as $v) $out[] = (float)str_replace(',', '', $v);
-    if (!$out && preg_match_all('/(?<!\d)(\d{6,7})(?!\d)/u', $text, $matches)) foreach ($matches[1] as $v) $out[] = (float)$v;
-    return array_slice($out, 0, 12);
+    $text = (string)$text;
+    if (!preg_match('/(?<![\d.])(101(?:[.,]0{1,4})?|100(?:[.,]\d{1,4})?|\d{1,2}(?:[.,]\d{1,4})?)\s*[%％]/u', $text, $match, PREG_OFFSET_CAPTURE)) return [];
+    $myBestPosition = false;
+    if (preg_match('/\bmy\s*best\b/iu', $text, $myBest, PREG_OFFSET_CAPTURE)) $myBestPosition = $myBest[0][1];
+    if ($myBestPosition !== false && $myBestPosition < $match[0][1]) return [];
+    return [(float)str_replace(',', '.', $match[1][0])];
 }
-function tournament_run_tesseract_ocr($imagePath, $notice = '') {
+function tournament_ocr_title_from_text($text, $targets) {
+    $normalizedText = tournament_song_key($text);
+    foreach ($targets as $target) {
+        $title = (string)($target['title'] ?? ''); $key = tournament_song_key($title);
+        if ($key !== '' && strpos($normalizedText, $key) !== false) return $title;
+    }
+    return '';
+}
+function tournament_ocr_level_from_text($text) {
+    if (preg_match('/\b(?:lv\.?|level)\s*(\d{1,2}\s*(?:\+|plus)?)/iu', (string)$text, $match)) return tournament_normalize_song_level($match[1]);
+    return '';
+}
+function tournament_ocr_score_from_text($text) {
+    $scores = tournament_extract_score_values($text);
+    return $scores[0] ?? null;
+}
+function tournament_ocr_verified_score($recognizedText, $unverifiedModelScore = null) {
+    // The visible OCR order is authoritative: use the first percentage and never fall back to later scores.
+    return tournament_ocr_score_from_text($recognizedText);
+}
+function tournament_run_tesseract_ocr($imagePath, $notice = '', $targets = [], $expectedUsername = '') {
     $bin = trim((string)@shell_exec('command -v tesseract 2>/dev/null'));
     if ($bin === '') throw new RuntimeException('OCR is unavailable. Install Tesseract or configure the OpenAI vision provider.');
     $command = escapeshellarg($bin) . ' ' . escapeshellarg($imagePath) . ' stdout -l eng+jpn --psm 6 tsv 2>/dev/null';
@@ -322,29 +395,34 @@ function tournament_run_tesseract_ocr($imagePath, $notice = '') {
     }
     $text = implode(' ', $words);
     if ($text === '') $text = (string)@shell_exec(escapeshellarg($bin) . ' ' . escapeshellarg($imagePath) . ' stdout -l eng+jpn --psm 6 2>/dev/null');
-    $scores = tournament_extract_score_values($text);
+    $score = tournament_ocr_score_from_text($text);
     $confidence = $confidences ? array_sum($confidences) / count($confidences) / 100 : 0.0;
     if ($notice !== '') $text = '[' . $notice . '] ' . $text;
-    return ['username' => '', 'scores' => $scores, 'confidence' => max(0, min(1, $confidence)), 'text' => $text];
+    $username = tournament_text_contains_username($text, $expectedUsername) ? $expectedUsername : '';
+    return ['title' => tournament_ocr_title_from_text($text, $targets), 'level' => tournament_ocr_level_from_text($text), 'score' => $score, 'username' => $username, 'confidence' => max(0, min(1, $confidence)), 'text' => $text];
 }
-function tournament_run_ocr($imagePath) {
+function tournament_run_ocr($imagePath, $targets = [], $expectedUsername = '') {
     $provider = strtolower(getenv('TOURNAMENT_OCR_PROVIDER') ?: 'tesseract');
     $isDeepSeek = $provider === 'deepseek';
     $isVisionProvider = in_array($provider, ['openai', 'deepseek'], true);
     $apiKey = $isDeepSeek ? (getenv('DEEPSEEK_API_KEY') ?: '') : (getenv('OPENAI_API_KEY') ?: '');
-    if (!$isVisionProvider) return tournament_run_tesseract_ocr($imagePath);
+    if (!$isVisionProvider) return tournament_run_tesseract_ocr($imagePath, '', $targets, $expectedUsername);
     if ($apiKey === '' || !function_exists('curl_init')) {
         error_log('Tournament vision OCR unavailable: ' . ($apiKey === '' ? 'provider API key is missing' : 'PHP cURL is unavailable') . '; using local OCR.');
-        return tournament_run_tesseract_ocr($imagePath, 'Vision OCR is not configured; local OCR used.');
+        return tournament_run_tesseract_ocr($imagePath, 'Vision OCR is not configured; local OCR used.', $targets, $expectedUsername);
     }
     try {
         $mime = (new finfo(FILEINFO_MIME_TYPE))->file($imagePath);
         $imageData = base64_encode((string)file_get_contents($imagePath));
         $base = $isDeepSeek ? 'https://api.deepseek.com' : rtrim(getenv('OPENAI_API_BASE') ?: 'https://api.openai.com/v1', '/');
         $defaultModel = $isDeepSeek ? 'deepseek-flash' : 'gpt-4o-mini';
+        $targetTitles = array_values(array_map(fn($target) => (string)($target['title'] ?? ''), $targets));
+        $targetContext = $targetTitles ? ' Expected song titles for this stage: ' . implode(' | ', $targetTitles) . '. Return the exact matching title only when visibly supported; otherwise return the visible title.' : '';
+        $safeExpectedUsername = tournament_safe_text($expectedUsername, 80);
+        $usernameContext = $safeExpectedUsername !== '' ? ' Registered username for comparison only: ' . json_encode($safeExpectedUsername, JSON_UNESCAPED_UNICODE) . '. Read the username shown in the player-name area exactly as visible; preserve symbols such as △. Do not repeat the reference unless it is visibly supported by the screenshot.' : '';
         $payload = ['model' => getenv('TOURNAMENT_OCR_MODEL') ?: $defaultModel, 'response_format' => ['type' => 'json_object'], 'messages' => [
-            ['role' => 'system', 'content' => 'Read only visible evidence from this maimai DX score screenshot. Return one JSON object with username (string), scores (array of exactly two numeric values if visible), confidence (0 to 1), and text (short OCR transcription). Example: {"username":"player","scores":[100.5,99.8],"confidence":0.95,"text":"player 100.5% 99.8%"}. Never infer unreadable digits; use an empty username or fewer scores when uncertain. Scores may be achievement percentages or integer score values.'],
-            ['role' => 'user', 'content' => [['type' => 'text', 'text' => 'Extract the player username and the two tournament score values shown in this screenshot.'], ['type' => 'image_url', 'image_url' => ['url' => 'data:' . $mime . ';base64,' . $imageData, 'detail' => 'high']]]]
+            ['role' => 'system', 'content' => 'Read one maimai DX song-result screenshot. Return one JSON object with username (string), title (string), level (displayed chart level such as 14+), score (one numeric achievement percentage), confidence (0 to 1), and text (short transcription). Read the visible player username, song title, and Lv level from the screenshot; do not infer unreadable characters. For the score, take the FIRST percentage in visible OCR reading order and stop reading score values immediately. The first percentage is the result score; ignore every later percentage, including MY BEST even if it appears inside the ACHIEVEMENT panel. In text, preserve the order of percentage values as they appear. Ignore rating, DX score, combo, note count, and FAST/LATE counts. If no percentage is visible, return null for score. Never combine results from different songs. Example: {"username":"Player△","title":"LAMIA","level":"14+","score":99.6811,"confidence":0.95,"text":"Player△ LAMIA Lv.14+ ACHIEVEMENT 99.6811% MY BEST 98.0152%"}.'],
+            ['role' => 'user', 'content' => [['type' => 'text', 'text' => 'Extract the visible player username, exactly one song title, displayed chart level, and the first percentage from this screenshot. ' . $usernameContext . $targetContext], ['type' => 'image_url', 'image_url' => ['url' => 'data:' . $mime . ';base64,' . $imageData, 'detail' => 'high']]]]
         ]];
         $ch = curl_init($base . '/chat/completions');
         curl_setopt_array($ch, [CURLOPT_POST => true, CURLOPT_RETURNTRANSFER => true, CURLOPT_CONNECTTIMEOUT => 8, CURLOPT_TIMEOUT => 25, CURLOPT_HTTPHEADER => ['Authorization: Bearer ' . $apiKey, 'Content-Type: application/json'], CURLOPT_POSTFIELDS => json_encode($payload)]);
@@ -352,19 +430,22 @@ function tournament_run_ocr($imagePath) {
         if (!is_string($raw) || $status < 200 || $status >= 300) {
             $details = $curlError !== '' ? 'cURL error: ' . $curlError : 'HTTP status: ' . $status;
             error_log('Tournament vision OCR provider failed (' . $provider . '): ' . $details . '; using local OCR.');
-            return tournament_run_tesseract_ocr($imagePath, 'Vision OCR timed out or failed; local OCR used.');
+            return tournament_run_tesseract_ocr($imagePath, 'Vision OCR timed out or failed; local OCR used.', $targets, $expectedUsername);
         }
         $decoded = json_decode($raw, true); $content = $decoded['choices'][0]['message']['content'] ?? '';
         $parsed = json_decode((string)$content, true);
         if (!is_array($parsed)) {
             error_log('Tournament vision OCR provider returned invalid structured output (HTTP ' . $status . '); using local OCR.');
-            return tournament_run_tesseract_ocr($imagePath, 'Vision OCR returned unreadable data; local OCR used.');
+            return tournament_run_tesseract_ocr($imagePath, 'Vision OCR returned unreadable data; local OCR used.', $targets, $expectedUsername);
         }
-        $scores = array_values(array_filter(array_map('floatval', $parsed['scores'] ?? []), 'is_finite'));
-        return ['username' => (string)($parsed['username'] ?? ''), 'scores' => array_slice($scores, 0, 12), 'confidence' => max(0, min(1, (float)($parsed['confidence'] ?? 0))), 'text' => (string)($parsed['text'] ?? '')];
+        $recognizedText = tournament_safe_text($parsed['text'] ?? '', 4000);
+        $username = tournament_safe_text($parsed['username'] ?? '', 80);
+        if ($username === '' && tournament_text_contains_username($recognizedText, $expectedUsername)) $username = $safeExpectedUsername;
+        $score = tournament_ocr_verified_score($recognizedText, $parsed['score'] ?? null);
+        return ['title' => tournament_safe_text($parsed['title'] ?? '', 120), 'level' => tournament_normalize_song_level($parsed['level'] ?? ''), 'score' => $score, 'username' => $username, 'confidence' => max(0, min(1, (float)($parsed['confidence'] ?? 0))), 'text' => $recognizedText];
     } catch (Throwable $e) {
         error_log('Tournament vision OCR exception (' . $provider . '): ' . get_class($e) . '; using local OCR.');
-        return tournament_run_tesseract_ocr($imagePath, 'Vision OCR failed; local OCR used.');
+        return tournament_run_tesseract_ocr($imagePath, 'Vision OCR failed; local OCR used.', $targets, $expectedUsername);
     }
 }
 function tournament_validate_uploaded_image($file) {
@@ -376,6 +457,45 @@ function tournament_validate_uploaded_image($file) {
     $extensions = ['image/jpeg' => 'jpg', 'image/png' => 'png', 'image/webp' => 'webp'];
     if (!isset($extensions[$mime]) || !@getimagesize($path)) throw new InvalidArgumentException('Upload a valid JPG, PNG, or WebP screenshot.');
     return $path;
+}
+function tournament_store_pending_review_image(&$tournament, $submissionId, $imagePath) {
+    $mime = (new finfo(FILEINFO_MIME_TYPE))->file($imagePath);
+    $extensions = ['image/jpeg' => 'jpg', 'image/png' => 'png', 'image/webp' => 'webp'];
+    if (!isset($extensions[$mime]) || !@getimagesize($imagePath)) throw new RuntimeException('The screenshot could not be stored for organizer review.');
+    $directory = TOURNAMENT_DATA_DIR . '/review-images';
+    if (is_link($directory) || (!is_dir($directory) && !@mkdir($directory, 0700, true) && !is_dir($directory))) throw new RuntimeException('Could not create private review-image storage.');
+    @chmod($directory, 0700);
+    $denyFile = $directory . '/.htaccess';
+    if (!is_file($denyFile) && @file_put_contents($denyFile, "Require all denied\nDeny from all\nOptions -Indexes\n", LOCK_EX) === false) throw new RuntimeException('Could not protect review-image storage.');
+    foreach ($tournament['submissions'] as &$submission) if (($submission['id'] ?? '') === $submissionId && ($submission['status'] ?? '') === 'pending') {
+        $filename = bin2hex(random_bytes(12)) . '.' . $extensions[$mime];
+        $destination = $directory . '/' . $filename;
+        if (!@copy($imagePath, $destination)) throw new RuntimeException('Could not save the screenshot for organizer review. Please retry the upload.');
+        @chmod($destination, 0600);
+        $submission['reviewImageFile'] = $filename; $submission['reviewImageMime'] = $mime;
+        unset($submission);
+        return $filename;
+    }
+    unset($submission);
+    return '';
+}
+function tournament_find_pending_review_image($tournament, $submissionId) {
+    $submissionId = (string)$submissionId;
+    if (!preg_match('/^[a-f0-9]{24}$/D', $submissionId)) return null;
+    foreach (($tournament['submissions'] ?? []) as $submission) if (($submission['id'] ?? '') === $submissionId && ($submission['status'] ?? '') === 'pending') {
+        $filename = (string)($submission['reviewImageFile'] ?? '');
+        if (preg_match('/^[a-f0-9]{24}\.(?:jpg|png|webp)$/D', $filename)) return ['filename' => $filename];
+    }
+    return null;
+}
+function tournament_delete_review_image($filename) {
+    $filename = (string)$filename;
+    if (!preg_match('/^[a-f0-9]{24}\.(?:jpg|png|webp)$/D', $filename)) return false;
+    $directory = TOURNAMENT_DATA_DIR . '/review-images';
+    if (!is_dir($directory) || is_link($directory)) return false;
+    $path = $directory . '/' . $filename;
+    if (is_link($path)) return false;
+    return !is_file($path) || @unlink($path);
 }
 function tournament_cleanup_legacy_screenshots() {
     static $cleaned = false;
@@ -397,10 +517,18 @@ function tournament_public_state($state, $isAdmin, $token) {
     $eventSongs = [];
     if (!empty($t['eventSongs'])) foreach ($t['eventSongs'] as $song) $eventSongs[] = ['id' => $song['id'], 'title' => $song['title'], 'level' => $song['level'], 'version' => tournament_version_label($song['version']), 'imageUrl' => $song['imageUrl']];
     $rounds = $t['rounds'] ?? [];
+    $stageProgress = null;
+    if ($player) {
+        $progressKind = ($t['status'] ?? '') === 'open' ? 'qualification' : ((($t['status'] ?? '') === 'preliminary') ? 'preliminary' : ((($t['status'] ?? '') === 'bracket') ? 'match' : ''));
+        if ($progressKind === 'match') {
+            $matches = array_merge(...($rounds ?: [[]])); if (!empty($t['thirdPlace'])) $matches[] = $t['thirdPlace'];
+            foreach ($matches as $match) if (($match['status'] ?? '') === 'ready' && in_array($player['id'], [$match['player1Id'] ?? null, $match['player2Id'] ?? null], true)) { $stageProgress = tournament_aggregate_song_scores($t, $player['id'], 'match', $match['id']); break; }
+        } elseif ($progressKind !== '') $stageProgress = tournament_aggregate_song_scores($t, $player['id'], $progressKind);
+    }
     $submissionSummaries = [];
     if ($isAdmin) foreach (($t['submissions'] ?? []) as $s) {
         if (($s['status'] ?? '') !== 'pending') continue;
-        $submissionSummaries[] = ['id' => $s['id'], 'participantId' => $s['participantId'], 'participant' => $players[$s['participantId']]['username'] ?? 'Unknown', 'kind' => $s['kind'], 'scores' => $s['scores'], 'ocrUsername' => $s['ocrUsername'] ?? '', 'ocrConfidence' => $s['ocrConfidence'] ?? 0, 'ocrText' => $s['ocrText'] ?? ''];
+        $submissionSummaries[] = ['id' => $s['id'], 'participantId' => $s['participantId'], 'participant' => $players[$s['participantId']]['username'] ?? 'Unknown', 'ocrUsername' => $s['ocrUsername'] ?? '', 'usernameMatches' => !empty($s['usernameMatches']), 'kind' => $s['kind'], 'songTitle' => $s['songTitle'] ?? '', 'songLevel' => $s['songLevel'] ?? '', 'score' => $s['score'] ?? ($s['scores'][0] ?? null), 'ocrConfidence' => $s['ocrConfidence'] ?? 0, 'ocrText' => $s['ocrText'] ?? '', 'imageUrl' => !empty($s['reviewImageFile']) ? '?api=tournament-review-image&id=' . rawurlencode($s['id']) : ''];
     }
     $t['participants'] = array_values($players); unset($t['submissions']);
     $t['candidateSongs'] = $candidates; $t['eventSongs'] = $eventSongs; $t['leaderboard'] = tournament_leaderboard(tournament_active($state)); $t['rounds'] = $rounds;
@@ -414,7 +542,7 @@ function tournament_public_state($state, $isAdmin, $token) {
     foreach ($t['rounds'] as &$round) foreach ($round as &$match) $match['players'] = [$players[$match['player1Id'] ?? ''] ?? null, $players[$match['player2Id'] ?? ''] ?? null];
     unset($match, $round);
     $t['champion'] = $players[$t['championId'] ?? ''] ?? null;
-    return ['ok' => true, 'tournament' => $t, 'participant' => $player ? tournament_player_public($player) : null, 'submissionToken' => $player ? $token : null, 'adminPending' => $submissionSummaries, 'serverTime' => tournament_now()];
+    return ['ok' => true, 'tournament' => $t, 'participant' => $player ? tournament_player_public($player) : null, 'submissionToken' => $player ? $token : null, 'stageProgress' => $stageProgress, 'adminPending' => $submissionSummaries, 'serverTime' => tournament_now()];
 }
 function tournament_make_group_assignments($ids) {
     $groups = []; for ($i = 0; $i < 8; $i++) $groups[] = ['name' => chr(65 + $i), 'playerIds' => []];
@@ -422,8 +550,8 @@ function tournament_make_group_assignments($ids) {
     return $groups;
 }
 function tournament_accepted_kind_score($tournament, $playerId, $kind) {
-    $best = null; foreach (($tournament['submissions'] ?? []) as $s) if (($s['participantId'] ?? '') === $playerId && ($s['kind'] ?? '') === $kind && ($s['status'] ?? '') === 'accepted' && ($best === null || ($s['total'] ?? -1) > ($best['total'] ?? -1))) $best = $s;
-    return $best;
+    $result = tournament_aggregate_song_scores($tournament, $playerId, $kind);
+    return $result['complete'] ? $result : null;
 }
 function tournament_qualifier_snapshot(&$tournament) {
     $leaderboard = tournament_leaderboard($tournament); $registered = count($tournament['participants']); $cut = $registered >= 33 ? 32 : 16;
@@ -441,7 +569,7 @@ function tournament_resolve_preliminary(&$tournament) {
     $rows = [];
     foreach ($tournament['qualifiedIds'] as $id) {
         $score = tournament_accepted_kind_score($tournament, $id, 'preliminary');
-        if (!$score) throw new InvalidArgumentException('All 32 qualified players need an accepted two-song preliminary submission first.');
+        if (!$score) throw new InvalidArgumentException('All 32 qualified players need an accepted screenshot result for each selected song first.');
         $rows[] = ['id' => $id, 'total' => $score['total'], 'at' => $score['createdAt']];
     }
     usort($rows, fn($a, $b) => ($b['total'] <=> $a['total']) ?: ($a['at'] <=> $b['at']));
@@ -461,14 +589,9 @@ function tournament_create_registration(&$tournament, $body) {
     $tournament['participants'][$id] = $player;
     return ['participant' => tournament_player_public($player), 'token' => $token];
 }
-function tournament_validate_score_pair($scores) {
-    if (!is_array($scores) || count($scores) !== 2) throw new InvalidArgumentException('OCR must find exactly two scores; this upload was sent to review instead.');
-    $out = [];
-    foreach (array_values($scores) as $score) {
-        if (!is_numeric($score) || !is_finite((float)$score) || (float)$score < 0 || (float)$score > 2000000) throw new InvalidArgumentException('One or more detected score values are outside the supported range.');
-        $out[] = round((float)$score, 4);
-    }
-    return $out;
+function tournament_validate_song_score($score) {
+    if (!is_numeric($score) || !is_finite((float)$score) || (float)$score < 0 || (float)$score > 101) throw new InvalidArgumentException('The detected achievement percentage is outside the supported 0–101% range.');
+    return round((float)$score, 4);
 }
 function tournament_add_submission(&$tournament, $participant, $kind, $ocr, $matchId = '') {
     if (!in_array($kind, ['qualification', 'preliminary', 'match'], true)) throw new InvalidArgumentException('Choose a valid tournament stage.');
@@ -479,18 +602,40 @@ function tournament_add_submission(&$tournament, $participant, $kind, $ocr, $mat
         $match = tournament_find_match($tournament, $matchId);
         if (!$match || !in_array($participant['id'], [$match['player1Id'] ?? null, $match['player2Id'] ?? null], true) || !in_array($match['status'], ['ready', 'awaiting_admin'], true)) throw new DomainException('This player does not have an open score submission for that match.');
     }
-    $recognizedName = tournament_name_key($ocr['username'] ?? '');
-    $usernameMatches = $recognizedName !== '' && hash_equals($participant['usernameKey'], $recognizedName);
-    $scores = $ocr['scores'] ?? [];
+    $targets = tournament_stage_songs($tournament, $kind);
+    if (count($targets) !== 2) throw new DomainException('Two target songs must be configured for this stage before uploads are accepted.');
+    $rawTitle = tournament_safe_text($ocr['title'] ?? '', 120);
+    $target = tournament_match_song_target($targets, $rawTitle);
+    $level = tournament_normalize_song_level($ocr['level'] ?? '');
+    $expectedLevel = $target ? tournament_normalize_song_level($target['level'] ?? '') : '';
+    $levelMatches = $level !== '' && ($expectedLevel === '' || $level === $expectedLevel);
+    $ocrUsername = tournament_safe_text($ocr['username'] ?? '', 80);
+    $usernameMatches = tournament_ocr_username_matches($ocrUsername, $participant['username'] ?? '');
+    $rawScore = $ocr['score'] ?? null;
+    $scoreValid = is_numeric($rawScore) && is_finite((float)$rawScore) && (float)$rawScore >= 0 && (float)$rawScore <= 101;
     $confidence = (float)($ocr['confidence'] ?? 0);
-    $accepted = $usernameMatches && count($scores) === 2 && $confidence >= 0.75;
-    if ($accepted) $scores = tournament_validate_score_pair($scores);
-    else $scores = array_slice(array_values(array_map('floatval', is_array($scores) ? $scores : [])), 0, 12);
-    $id = bin2hex(random_bytes(12)); $total = (count($scores) === 2) ? round((float)$scores[0] + (float)$scores[1], 4) : null;
-    $submission = ['id' => $id, 'participantId' => $participant['id'], 'kind' => $kind, 'matchId' => $matchId, 'ocrUsername' => tournament_safe_text($ocr['username'] ?? '', 80), 'usernameMatched' => $usernameMatches, 'scores' => $scores, 'total' => $total, 'ocrConfidence' => $confidence, 'ocrText' => tournament_safe_text($ocr['text'] ?? '', 4000), 'status' => $accepted ? 'accepted' : 'pending', 'createdAt' => tournament_now()];
+    $accepted = $target !== null && $levelMatches && $usernameMatches && $scoreValid && $confidence >= 0.75;
+    $score = $scoreValid ? round((float)$rawScore, 4) : null;
+    $id = bin2hex(random_bytes(12));
+    $submission = ['id' => $id, 'participantId' => $participant['id'], 'kind' => $kind, 'matchId' => $matchId, 'targetId' => $target['id'] ?? null, 'targetKey' => $target ? tournament_song_key($target['title']) : '', 'songTitle' => $target['title'] ?? $rawTitle, 'songLevel' => $level, 'score' => $score, 'scores' => $score === null ? [] : [$score], 'total' => $score, 'ocrUsername' => $ocrUsername, 'usernameMatches' => $usernameMatches, 'ocrConfidence' => $confidence, 'ocrText' => tournament_safe_text($ocr['text'] ?? '', 4000), 'status' => $accepted ? 'accepted' : 'pending', 'createdAt' => tournament_now()];
     $tournament['submissions'][] = $submission;
     if ($accepted && $kind === 'match') tournament_record_match_score($tournament, $matchId, $participant['id'], $submission);
     return $submission;
+}
+function tournament_accept_reviewed_submission($tournament, &$submission, $body) {
+    $targets = tournament_stage_songs($tournament, $submission['kind'] ?? '');
+    $title = tournament_safe_text($body['songTitle'] ?? ($submission['songTitle'] ?? ''), 120);
+    $target = tournament_match_song_target($targets, $title);
+    if (!$target) throw new InvalidArgumentException('Correct the song title to one of the two songs for this stage before accepting.');
+    $level = tournament_normalize_song_level($body['songLevel'] ?? ($submission['songLevel'] ?? ''));
+    if ($level === '') throw new InvalidArgumentException('Enter the displayed chart level before accepting this result.');
+    $expectedLevel = tournament_normalize_song_level($target['level'] ?? '');
+    if ($expectedLevel !== '' && $level !== $expectedLevel) throw new InvalidArgumentException('The chart level does not match the selected tournament song.');
+    $score = tournament_validate_song_score($body['score'] ?? ($submission['score'] ?? ($submission['scores'][0] ?? null)));
+    $submission['targetId'] = $target['id'] ?? null; $submission['targetKey'] = tournament_song_key($target['title']);
+    $submission['songTitle'] = $target['title']; $submission['songLevel'] = $level; $submission['score'] = $score;
+    $submission['scores'] = [$score]; $submission['total'] = $score; $submission['status'] = 'accepted';
+    $submission['reviewedBy'] = 'admin'; $submission['reviewedAt'] = tournament_now();
 }
 function tournament_api_body() {
     $type = $_SERVER['CONTENT_TYPE'] ?? '';
@@ -500,6 +645,28 @@ function tournament_api_body() {
 function tournament_handle_api($isAdmin) {
     tournament_cleanup_legacy_screenshots();
     $api = $_GET['api'] ?? ''; $method = $_SERVER['REQUEST_METHOD'] ?? 'GET'; $token = $_SERVER['HTTP_X_TOURNAMENT_TOKEN'] ?? '';
+    if ($method === 'GET' && $api === 'tournament-review-image') {
+        if (!$isAdmin) tournament_http_error('Administrator access required.', 403);
+        $submissionId = (string)($_GET['id'] ?? '');
+        if (!preg_match('/^[a-f0-9]{24}$/D', $submissionId)) tournament_http_error('Review image not found.', 404);
+        try {
+            $image = tournament_data_transaction(function (&$s) use ($submissionId) {
+                $t = tournament_active($s); if (!$t) return null;
+                return tournament_find_pending_review_image($t, $submissionId);
+            });
+            if (!$image) tournament_http_error('Review image not found.', 404);
+            $path = TOURNAMENT_DATA_DIR . '/review-images/' . $image['filename'];
+            if (!is_file($path) || is_link($path)) tournament_http_error('Review image not found.', 404);
+            $mime = (new finfo(FILEINFO_MIME_TYPE))->file($path);
+            if (!in_array($mime, ['image/jpeg', 'image/png', 'image/webp'], true) || !@getimagesize($path)) tournament_http_error('Review image not found.', 404);
+            $extension = ['image/jpeg' => 'jpg', 'image/png' => 'png', 'image/webp' => 'webp'][$mime];
+            header('Content-Type: ' . $mime); header('Content-Length: ' . (string)filesize($path));
+            header('Content-Disposition: inline; filename="review-' . $submissionId . '.' . $extension . '"');
+            header('Cache-Control: no-store, private, max-age=0'); header('X-Content-Type-Options: nosniff'); header('X-Frame-Options: SAMEORIGIN');
+            header("Content-Security-Policy: default-src 'none'; sandbox");
+            readfile($path); exit;
+        } catch (Throwable $e) { tournament_http_error('Could not load the review image.', 500); }
+    }
     if ($method === 'GET' && $api === 'tournament-state') {
         try { $state = tournament_data_transaction(fn(&$s) => $s); tournament_http_json(tournament_public_state($state, $isAdmin, $token)); }
         catch (Throwable $e) { tournament_http_error($e->getMessage(), 500); }
@@ -515,15 +682,14 @@ function tournament_handle_api($isAdmin) {
             $player = tournament_active_participant($t, $token); if (!$player) throw new DomainException('Register first or recover your tournament player token.');
             if (!isset($_FILES['screenshot'])) throw new InvalidArgumentException('Choose a scoreboard screenshot.');
             $path = tournament_validate_uploaded_image($_FILES['screenshot']);
-            $ocr = tournament_run_ocr($path);
-            $ocr['username'] = (string)($ocr['username'] ?? '');
-            if ($ocr['username'] === '' && tournament_text_contains_username($ocr['text'] ?? '', $player['username'])) $ocr['username'] = $player['username'];
             $kind = (string)($body['kind'] ?? 'qualification'); $matchId = (string)($body['matchId'] ?? '');
-            $result = tournament_data_transaction(function (&$s) use ($token, $kind, $matchId, $ocr) {
+            $ocr = tournament_run_ocr($path, tournament_stage_songs($t, $kind), $player['username']);
+            $result = tournament_data_transaction(function (&$s) use ($token, $kind, $matchId, $ocr, $path) {
                 $t = tournament_active($s); if (!$t) throw new DomainException('There is no active tournament.');
                 $player = tournament_active_participant($t, $token); if (!$player) throw new DomainException('Your participant token is invalid.');
                 $submission = tournament_add_submission($t, $player, $kind, $ocr, $matchId);
-                tournament_store_active($s, $t); return ['status' => $submission['status'], 'scores' => $submission['scores'], 'total' => $submission['total'], 'ocrUsername' => $submission['ocrUsername'], 'ocrConfidence' => $submission['ocrConfidence']];
+                if ($submission['status'] === 'pending') tournament_store_pending_review_image($t, $submission['id'], $path);
+                tournament_store_active($s, $t); return ['status' => $submission['status'], 'songTitle' => $submission['songTitle'], 'songLevel' => $submission['songLevel'], 'score' => $submission['score'], 'ocrUsername' => $submission['ocrUsername'], 'usernameMatches' => $submission['usernameMatches'], 'ocrConfidence' => $submission['ocrConfidence']];
             }, true);
             tournament_http_json(['ok' => true, 'submission' => $result, 'state' => tournament_public_state(tournament_data_transaction(fn(&$s) => $s), $isAdmin, $token)]);
         }
@@ -563,18 +729,24 @@ function tournament_handle_api($isAdmin) {
             }
             if ($action === 'resolve-preliminary') { tournament_resolve_preliminary($t); tournament_store_active($s, $t); return ['ok' => true]; }
             if ($action === 'review-submission') {
-                $id = (string)($body['submissionId'] ?? ''); $accept = !empty($body['accept']); $found = false; $acceptedMatchSubmission = null;
+                $id = (string)($body['submissionId'] ?? ''); $accept = !empty($body['accept']); $found = false; $acceptedMatchSubmission = null; $deleteReviewImage = '';
                 foreach ($t['submissions'] as &$submission) if ($submission['id'] === $id && $submission['status'] === 'pending') {
-                    if ($accept) { $scores = tournament_validate_score_pair($body['scores'] ?? $submission['scores']); $submission['scores'] = $scores; $submission['total'] = round($scores[0] + $scores[1], 4); $submission['status'] = 'accepted'; $submission['reviewedBy'] = 'admin'; $submission['reviewedAt'] = tournament_now(); if (($submission['kind'] ?? '') === 'match') $acceptedMatchSubmission = $submission; }
+                    if ($accept) { tournament_accept_reviewed_submission($t, $submission, $body); if (($submission['kind'] ?? '') === 'match') $acceptedMatchSubmission = $submission; }
                     else { $submission['status'] = 'rejected'; $submission['reviewedBy'] = 'admin'; $submission['reviewedAt'] = tournament_now(); }
+                    $deleteReviewImage = (string)($submission['reviewImageFile'] ?? '');
+                    unset($submission['reviewImageFile'], $submission['reviewImageMime']);
                     $found = true; break;
                 } unset($submission); if (!$found) throw new InvalidArgumentException('Pending submission not found.');
                 if ($acceptedMatchSubmission) tournament_record_match_score($t, $acceptedMatchSubmission['matchId'], $acceptedMatchSubmission['participantId'], $acceptedMatchSubmission);
-                tournament_store_active($s, $t); return ['ok' => true];
+                tournament_store_active($s, $t); return ['ok' => true, '_deleteReviewImage' => $deleteReviewImage];
             }
             if ($action === 'set-match-winner') { tournament_set_match_result($t, (string)($body['matchId'] ?? ''), (string)($body['winnerId'] ?? '')); tournament_store_active($s, $t); return ['ok' => true]; }
             throw new InvalidArgumentException('Unknown tournament action.');
         }, !in_array($action, ['draw-candidates', 'refresh-catalog'], true));
+        if (!empty($result['_deleteReviewImage'])) {
+            if (!tournament_delete_review_image($result['_deleteReviewImage'])) error_log('Tournament review image cleanup failed for a finalized submission.');
+            unset($result['_deleteReviewImage']);
+        }
         if (!empty($result['_draw'])) {
             $state = tournament_data_transaction(fn(&$s) => $s); $t = tournament_active($state); if (!$t) throw new DomainException('There is no active tournament.');
             $catalog = tournament_catalog_fetch(); $songs = tournament_catalog_candidates($catalog, (float)$t['settings']['internalMin'], (float)$t['settings']['internalMax']);
