@@ -1,0 +1,42 @@
+<?php
+$localNow = new DateTimeImmutable('now', tournament_timezone());
+if ($localNow->getTimestamp() > tournament_second_friday((int)$localNow->format('Y'), (int)$localNow->format('n'))) $localNow = $localNow->modify('first day of next month');
+$defaultMonth = $localNow->format('Y-m');
+?>
+<div class="tournament-shell" id="tournament-app" data-admin="<?= $isAdmin ? '1' : '0' ?>">
+    <div class="tournament-topline">
+        <span class="tournament-kicker">MONTHLY EVENT · <?= htmlspecialchars(tournament_timezone()->getName(), ENT_QUOTES, 'UTF-8') ?></span>
+        <a href="?view=terminal" class="tournament-back">Arcade queue</a>
+    </div>
+    <div id="tournament-message" class="tournament-message" role="status" aria-live="polite">Loading tournament…</div>
+    <main id="tournament-content"></main>
+    <?php if ($isAdmin): ?>
+    <section class="tournament-admin-panel card" id="tournament-admin-panel">
+        <div class="tournament-section-heading"><div><span class="tournament-kicker">ORGANIZER TOOLS</span><h2>Manage Tournament</h2></div><a href="?view=admin" class="tournament-back">Admin panel</a></div>
+        <form id="tournament-create-form" class="tournament-form-grid">
+            <label>Month<input type="month" name="month" required value="<?= htmlspecialchars($defaultMonth, ENT_QUOTES, 'UTF-8') ?>"></label>
+            <label>Qualification song 1<input type="text" name="qualificationSong1" maxlength="80" placeholder="Song name" required></label>
+            <label>Qualification song 2<input type="text" name="qualificationSong2" maxlength="80" placeholder="Song name" required></label>
+            <label>Min. internal level<input type="number" name="internalMin" min="1" max="15.5" step="0.1" value="12.8" required></label>
+            <label>Max. internal level<input type="number" name="internalMax" min="1" max="15.5" step="0.1" value="13.5" required></label>
+            <button type="submit" class="tournament-primary">Create monthly tournament</button>
+        </form>
+        <div id="tournament-admin-active" hidden>
+            <div class="tournament-admin-row">
+                <form id="tournament-extend-form" class="tournament-form-grid">
+                    <label>Extend submission deadline to<input type="datetime-local" name="deadline" required></label>
+                    <button type="submit">Extend deadline</button>
+                </form>
+            </div>
+            <div class="tournament-admin-actions">
+                <button type="button" data-admin-action="draw-candidates">Draw 8 song-jacket candidates</button>
+                <button type="button" data-admin-action="reveal-songs">Randomly select 2 D-Day songs</button>
+                <button type="button" data-admin-action="build-qualifiers">Freeze qualifiers / create groups or bracket</button>
+                <button type="button" data-admin-action="resolve-preliminary">Resolve preliminary top 8</button>
+            </div>
+            <p class="tournament-admin-hint">Self-qualification uses the two songs entered above and closes on the second Friday unless extended. After freezing qualifiers, draw eight D-Day jacket candidates and reveal two for the 33+ preliminary and knockout matches. The saved D-Day draw cannot be rerolled.</p>
+            <div id="tournament-review-list"></div>
+        </div>
+    </section>
+    <?php endif; ?>
+</div>

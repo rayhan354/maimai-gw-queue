@@ -327,6 +327,8 @@ $isOpen = is_arcade_open($state);
 // Love Letter uses its own encrypted, transaction-locked session store. It is
 // intentionally separate from the arcade queue state and uses the same admin identity.
 require_once __DIR__ . '/love-letter-server.php';
+// Tournament records and score submissions have their own isolated store/API.
+require_once __DIR__ . '/tournament-server.php';
 
 // --- SECURITY PRE-CHECK ---
 if ($_SERVER['REQUEST_METHOD'] === 'GET' && !isset($_GET['api'])) {
@@ -346,6 +348,9 @@ if ($_SERVER['REQUEST_METHOD'] === 'GET' && !isset($_GET['api'])) {
 $requestedApi = $_GET['api'] ?? '';
 if (is_string($requestedApi) && str_starts_with($requestedApi, 'love-letter-')) {
     ll_handle_api($isAdmin);
+}
+if (is_string($requestedApi) && str_starts_with($requestedApi, 'tournament-')) {
+    tournament_handle_api($isAdmin);
 }
 if (isset($_GET['api']) && $_GET['api'] === 'state') {
     $state['is_open'] = $isOpen; $state['config'] = $config;

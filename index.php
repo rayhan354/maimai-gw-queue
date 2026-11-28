@@ -13,10 +13,11 @@ $firstAct = null; foreach ($state['waitlist'] as $p) { if (empty($p['afk'])) { $
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
     <meta name="csrf-token" content="<?= htmlspecialchars(get_csrf_token(), ENT_QUOTES, 'UTF-8') ?>">
-    <title><?= $view === 'love-letter' ? 'Love Letter — ' . $cap['site_title'] : $cap['site_title'] ?></title>
+    <title><?= $view === 'love-letter' ? 'Love Letter — ' . $cap['site_title'] : ($view === 'tournament' ? 'Tournament — ' . $cap['site_title'] : $cap['site_title']) ?></title>
     <link rel="icon" href="data:image/svg+xml,<svg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 100 100%22><text y=%22.9em%22 font-size=%2290%22><?= $view === 'admin' ? $cap['admin_window_icon'] : $cap['window_icon'] ?></text></svg>">
     <link rel="stylesheet" href="style.css">
     <link rel="stylesheet" href="love-letter.css">
+    <link rel="stylesheet" href="tournament.css">
     <style>
         .container { margin: 0 auto; width: 100%; padding: 0 12px; }
         .container-standard { max-width: 768px; } 
@@ -74,6 +75,7 @@ $firstAct = null; foreach ($state['waitlist'] as $p) { if (empty($p['afk'])) { $
                 <?php elseif ($view === 'admin'): ?><h1><?= $cap['admin_header_icon'] ?> <?= $cap['admin_title'] ?></h1><div class="subtitle"><?= $cap['admin_subtitle'] ?></div>
                 <?php elseif ($view === 'password'): ?><h1><?= $cap['pw_setup_title'] ?></h1><div class="subtitle"><?= $cap['pw_setup_subtitle'] ?></div>
                 <?php elseif ($view === 'love-letter'): ?><h1>LOVE LETTER</h1><div class="subtitle">A 21-card game of royal intrigue</div>
+                <?php elseif ($view === 'tournament'): ?><h1>MAIMAI TOURNAMENT</h1><div class="subtitle">Monthly self-qualification, scoreboards, and brackets</div>
                 <?php else: ?><h1><?= $cap['header_icon'] ?> <?= $cap['panel_title'] ?></h1><div class="subtitle"><?= $cap['panel_subtitle'] ?></div><?php endif; ?>
                 <div id="sys-time" class="datetime<?= $view === 'display' ? ' display-clock' : '' ?>"><?= $cap['sys_time'] ?>--:--:--</div>
             </div>
@@ -81,7 +83,7 @@ $firstAct = null; foreach ($state['waitlist'] as $p) { if (empty($p['afk'])) { $
         </div>
 
         <div id="main-content">
-            <?php if (!$isOpen && $view !== 'password' && $view !== 'love-letter'): ?>
+            <?php if (!$isOpen && $view !== 'password' && $view !== 'love-letter' && $view !== 'tournament'): ?>
                 <div class="card" style="text-align: center; border-color: var(--red); width: 100%;">
                     <h2 style="color: var(--red); text-shadow: 0 0 10px var(--red); font-size: 1.5rem; text-align: center;"><?= $cap['arcade_closed_heading'] ?></h2>
                     <p style="font-size: 1.2rem; color: var(--cream); margin-top: 10px;"><?= sprintf($cap['arcade_closed_msg'], $state['op_open_time'], $state['op_close_time']) ?></p>
@@ -237,6 +239,9 @@ $firstAct = null; foreach ($state['waitlist'] as $p) { if (empty($p['afk'])) { $
                 </div>
                 <div class="operator-link-row"><a href="?view=admin" class="operator-link"><?= $cap['admin_back_link'] ?></a></div>
 
+            <?php elseif ($view === 'tournament'): ?>
+                <?php include __DIR__ . '/tournament-view.php'; ?>
+
             <?php elseif ($view === 'love-letter'): ?>
                 <?php include __DIR__ . '/love-letter-view.php'; ?>
 
@@ -356,6 +361,9 @@ $firstAct = null; foreach ($state['waitlist'] as $p) { if (empty($p['afk'])) { $
     <?php if ($view === 'love-letter'): ?>
     <script src="love-letter.js"></script>
     <?php endif; ?>
+    <?php if ($view === 'tournament'): ?>
+    <script src="tournament.js"></script>
+    <?php endif; ?>
     <?php if ($view === 'admin' && $isAdmin): ?>
     <script src="love-letter-admin.js"></script>
     <?php endif; ?>
@@ -396,6 +404,7 @@ $firstAct = null; foreach ($state['waitlist'] as $p) { if (empty($p['afk'])) { $
         <div class="operator-link-row"><a href="?view=admin" class="operator-link"><?= $isAdmin ? $cap['operator_link_in'] : $cap['operator_link_out'] ?></a></div>
     </div>
     <?php endif; ?>
+    <?php if ($view !== 'tournament'): ?><div class="operator-link-row"><a href="?view=tournament" class="operator-link">Monthly Tournament</a></div><?php endif; ?>
     <div class="app-footer"><?= htmlspecialchars($cap['app_name'] ?? 'ARCADE QUEUE SYSTEM') ?> &middot; v<?= htmlspecialchars($cap['app_version'] ?? '1.0.0') ?></div>
 </body>
 </html>

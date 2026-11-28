@@ -3,3 +3,6 @@
 /arcade_config.json
 /.arcade_secret.key
 /love_letter_sessions.json
+/.env
+/tournament-private/
+/tournament_data.json

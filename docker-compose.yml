@@ -1,0 +1,22 @@
+services:
+  maimai-gw-queue:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    ports:
+      - "${WEB_PORT:-8080}:80"
+    environment:
+      TOURNAMENT_DATA_DIR: /var/lib/maimai-tournament
+      TOURNAMENT_TIMEZONE: ${TOURNAMENT_TIMEZONE:-Asia/Jakarta}
+      TOURNAMENT_OCR_PROVIDER: ${TOURNAMENT_OCR_PROVIDER:-tesseract}
+      TOURNAMENT_OCR_MODEL: ${TOURNAMENT_OCR_MODEL:-gpt-4o-mini}
+      OPENAI_API_KEY: ${OPENAI_API_KEY:-}
+      OPENAI_API_BASE: ${OPENAI_API_BASE:-https://api.openai.com/v1}
+    volumes:
+      - tournament-data:/var/lib/maimai-tournament
+      - arcade-data:/var/lib/maimai-app
+    restart: unless-stopped
+
+volumes:
+  tournament-data:
+  arcade-data:

@@ -1,0 +1,14 @@
+.git
+.env
+arcade_state.json
+arcade_config.json
+.arcade_secret.key
+love_letter_sessions.json
+.tournament-private
+.tournament-data
+maimai-tournament-private
+tournament-private
+**/tournaments.json
+**/maimai-catalog-cache.json
+**/uploads
+**/*.key
