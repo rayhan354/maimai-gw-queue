@@ -71,9 +71,23 @@ check_true(tournament_normalize_song_level('Lv. 14+') === '14+', 'Displayed char
 check_true(tournament_ocr_score_from_text('ACHIEVEMENT 99.6811% MY BEST 98.0152%') === 99.6811, 'OCR returns the first percentage and ignores later MY BEST values');
 check_true(tournament_ocr_score_from_text('ACHIEVEMENT MY BEST 98.0152%') === null, 'OCR does not take a percentage when MY BEST appears before the first value');
 check_true(tournament_ocr_score_from_text('354△ 99.6811% 98.0152%') === 99.6811, 'OCR stops at the first percentage even when labels are missing');
-check_true(tournament_ocr_verified_score('354△ 99.6811% 98.0152%', 98.0152) === 99.6811, 'The structured model score cannot override the first percentage in OCR reading order');
+check_true(tournament_ocr_verified_score('354△ 99.6811% 98.0152%', 98.0152) === 98.0152, 'The vision model can select the visually dominant score instead of following text reading order');
 check_true(tournament_ocr_score_from_text('Player Song Lv.14 99.6811 % 98.0152%') === 99.6811, 'First-percentage parsing supports a separated percent sign and stops scanning afterward');
+check_true(tournament_ocr_score_from_text('MY BEST 98.0152% LAMIA Lv.14+ ACHIEVEMENT 99.6811%') === 99.6811, 'OCR selects the main achievement value even when My Best appears first in text order');
+check_true(tournament_ocr_verified_score('MY BEST 98.0152% ACHIEVEMENT 99.6811%', 98.0152) === 99.6811, 'A structured score matching My Best is rejected in favor of the achievement result');
+check_true(tournament_ocr_verified_score('', 99.6811) === 99.6811, 'A structured vision score is usable when the provider omits its transcription text');
+check_true(tournament_ocr_verified_score('ACHIEVEMENT 99.6811%', 150) === 99.6811, 'An out-of-range structured score falls back to a valid visible achievement');
+$scoreTsv = implode("\n", [
+    implode("\t", ['level', 'page_num', 'block_num', 'par_num', 'line_num', 'word_num', 'left', 'top', 'width', 'height', 'conf', 'text']),
+    implode("\t", ['5', '1', '1', '1', '1', '1', '10', '10', '20', '12', '95', 'MY']),
+    implode("\t", ['5', '1', '1', '1', '1', '2', '34', '10', '30', '12', '95', 'BEST']),
+    implode("\t", ['5', '1', '1', '1', '1', '3', '68', '10', '56', '12', '95', '98.0152%']),
+    implode("\t", ['5', '1', '1', '1', '2', '1', '10', '40', '90', '14', '95', 'ACHIEVEMENT']),
+    implode("\t", ['5', '1', '1', '1', '2', '2', '108', '35', '210', '58', '96', '99.6811%']),
+]);
+check_true(tournament_ocr_score_from_tsv($scoreTsv) === 99.6811, 'Tesseract selects the large-font achievement score instead of the smaller My Best value');
 check_true(tournament_ocr_title_from_text('LAMIA Lv. 14+ Achievement 99.6811%', [['title' => 'LAMIA'], ['title' => 'Other Song']]) === 'LAMIA', 'OCR title extraction identifies the configured LAMIA song title');
+check_true(tournament_ocr_level_from_text('354△ LAMIA Lv. 14+ Achievement 99.6811%') === '14+', 'OCR extracts the displayed chart level beside the title');
 $registration = make_fake_tournament(0);
 $first = tournament_create_registration($registration, ['name' => 'Alex', 'username' => 'MixEdUser']);
 $duplicateThrown = false;
@@ -93,6 +107,12 @@ $playerRegistration = tournament_create_registration($createdTournament, ['name'
 $player = $createdTournament['participants'][$playerRegistration['participant']['id']];
 $qualificationSubmission = add_test_result($createdTournament, $player['id'], 'qualification', 'Qualifying Song A', '14+', 99.6811);
 check_true($qualificationSubmission['status'] === 'accepted' && $qualificationSubmission['score'] === 99.6811 && $qualificationSubmission['songTitle'] === 'Qualifying Song A', 'One high-confidence title/level/score screenshot is accepted for its matching song');
+$exampleTournament = make_fake_tournament(0); $exampleTournament['settings']['qualificationSongLabels'] = ['LAMIA', 'Other song'];
+$exampleRegistration = tournament_create_registration($exampleTournament, ['name' => 'Reference Player', 'username' => '354△']);
+$examplePlayer = $exampleTournament['participants'][$exampleRegistration['participant']['id']];
+$exampleSubmission = tournament_add_submission($exampleTournament, $examplePlayer, 'qualification', ['username' => '354△', 'title' => 'LAMIA', 'level' => '14+', 'score' => 99.6811, 'confidence' => 0.95, 'text' => '354△ LAMIA Lv.14+ ACHIEVEMENT 99.6811% MY BEST 98.0152%']);
+$exampleLeaderboard = tournament_leaderboard($exampleTournament);
+check_true($exampleSubmission['status'] === 'accepted' && $exampleLeaderboard[0]['scores'] === [99.6811, null] && $exampleLeaderboard[0]['songResults'][0]['title'] === 'LAMIA' && $exampleLeaderboard[0]['songResults'][0]['level'] === '14+', 'The reference username, LAMIA title, 14+ level, and main score auto-enter one song on the leaderboard');
 $partial = tournament_best_qualification($createdTournament, $player['id']);
 check_true(!$partial['complete'] && $partial['scores'] === [99.6811, null] && $partial['total'] === null && $partial['songResults'][0]['level'] === '14+', 'A single song result retains its title, detected level, score, and incomplete two-song total');
 $secondQualification = add_test_result($createdTournament, $player['id'], 'qualification', 'Qualifying Song B', '14+', 98.1234);

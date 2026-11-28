@@ -353,13 +353,57 @@ function tournament_record_match_score(&$tournament, $matchId, $participantId, $
         } else tournament_set_match_result($tournament, $matchId, $player1Result['total'] > $player2Result['total'] ? $player1 : $player2);
     }
 }
-function tournament_extract_score_values($text) {
+function tournament_ocr_score_candidates($text) {
     $text = (string)$text;
-    if (!preg_match('/(?<![\d.])(101(?:[.,]0{1,4})?|100(?:[.,]\d{1,4})?|\d{1,2}(?:[.,]\d{1,4})?)\s*[%％]/u', $text, $match, PREG_OFFSET_CAPTURE)) return [];
-    $myBestPosition = false;
-    if (preg_match('/\bmy\s*best\b/iu', $text, $myBest, PREG_OFFSET_CAPTURE)) $myBestPosition = $myBest[0][1];
-    if ($myBestPosition !== false && $myBestPosition < $match[0][1]) return [];
-    return [(float)str_replace(',', '.', $match[1][0])];
+    $pattern = '/(?<![\d.])(101(?:[.,]0{1,4})?|100(?:[.,]\d{1,4})?|\d{1,2}(?:[.,]\d{1,4})?)\s*[%％]/u';
+    if (!preg_match_all($pattern, $text, $matches, PREG_SET_ORDER | PREG_OFFSET_CAPTURE)) return [];
+    $candidates = [];
+    foreach ($matches as $match) {
+        $offset = $match[0][1];
+        $context = substr($text, max(0, $offset - 120), min(120, $offset));
+        preg_match_all('/\bmy\s*best\b/iu', $context, $myBest, PREG_OFFSET_CAPTURE);
+        preg_match_all('/\bachievement\b/iu', $context, $achievement, PREG_OFFSET_CAPTURE);
+        $lastMyBest = $myBest[0] ? end($myBest[0])[1] : null;
+        $lastAchievement = $achievement[0] ? end($achievement[0])[1] : null;
+        $isMyBest = $lastMyBest !== null && ($lastAchievement === null || $lastMyBest > $lastAchievement);
+        $candidates[] = ['score' => (float)str_replace(',', '.', $match[1][0]), 'isMyBest' => $isMyBest, 'offset' => $offset, 'length' => strlen($match[0][0])];
+    }
+    return $candidates;
+}
+function tournament_extract_score_values($text) {
+    $candidates = array_filter(tournament_ocr_score_candidates($text), fn($candidate) => !$candidate['isMyBest']);
+    return array_values(array_map(fn($candidate) => $candidate['score'], $candidates));
+}
+function tournament_ocr_score_from_tsv($tsv) {
+    $lines = [];
+    foreach (preg_split('/\r?\n/', (string)$tsv) as $lineNo => $line) {
+        if ($lineNo === 0 || $line === '') continue;
+        $columns = str_getcsv($line, "\t");
+        if (count($columns) < 12 || trim((string)$columns[11]) === '') continue;
+        $key = implode(':', [(string)$columns[1], (string)$columns[2], (string)$columns[3], (string)$columns[4]]);
+        $lines[$key][] = ['word' => trim((string)$columns[11]), 'index' => (int)$columns[5], 'height' => max(0, (int)$columns[9]), 'confidence' => is_numeric($columns[10]) ? (float)$columns[10] : 0.0];
+    }
+    $ranked = [];
+    foreach ($lines as $words) {
+        usort($words, fn($a, $b) => $a['index'] <=> $b['index']);
+        $lineText = ''; $spans = [];
+        foreach ($words as $word) {
+            if ($lineText !== '') $lineText .= ' ';
+            $start = strlen($lineText); $lineText .= $word['word'];
+            $spans[] = ['start' => $start, 'end' => strlen($lineText), 'height' => $word['height'], 'confidence' => $word['confidence']];
+        }
+        foreach (tournament_ocr_score_candidates($lineText) as $candidate) {
+            if ($candidate['isMyBest']) continue;
+            $start = $candidate['offset']; $end = $start + $candidate['length']; $height = 0; $confidenceTotal = 0; $confidenceCount = 0;
+            foreach ($spans as $span) if ($span['end'] > $start && $span['start'] < $end && $span['height'] > 0) {
+                $height = max($height, $span['height']); $confidenceTotal += $span['confidence']; $confidenceCount++;
+            }
+            if ($height > 0) $ranked[] = ['score' => $candidate['score'], 'height' => $height, 'confidence' => $confidenceCount ? $confidenceTotal / $confidenceCount : 0];
+        }
+    }
+    if (!$ranked) return null;
+    usort($ranked, fn($a, $b) => ($b['height'] <=> $a['height']) ?: ($b['confidence'] <=> $a['confidence']));
+    return $ranked[0]['score'];
 }
 function tournament_ocr_title_from_text($text, $targets) {
     $normalizedText = tournament_song_key($text);
@@ -378,7 +422,15 @@ function tournament_ocr_score_from_text($text) {
     return $scores[0] ?? null;
 }
 function tournament_ocr_verified_score($recognizedText, $unverifiedModelScore = null) {
-    // The visible OCR order is authoritative: use the first percentage and never fall back to later scores.
+    $modelScore = null;
+    if (is_numeric($unverifiedModelScore)) $modelScore = (float)$unverifiedModelScore;
+    elseif (is_string($unverifiedModelScore) && preg_match('/^\s*(101(?:[.,]0{1,4})?|100(?:[.,]\d{1,4})?|\d{1,2}(?:[.,]\d{1,4})?)\s*[%％]?\s*$/u', $unverifiedModelScore, $match)) $modelScore = (float)str_replace(',', '.', $match[1]);
+    if ($modelScore !== null && is_finite($modelScore) && $modelScore >= 0 && $modelScore <= 101) {
+        $matches = array_values(array_filter(tournament_ocr_score_candidates($recognizedText), fn($candidate) => abs($candidate['score'] - $modelScore) < 0.00005));
+        foreach ($matches as $candidate) if (!$candidate['isMyBest']) return round($modelScore, 4);
+        if ($matches) return tournament_ocr_score_from_text($recognizedText);
+        return round($modelScore, 4);
+    }
     return tournament_ocr_score_from_text($recognizedText);
 }
 function tournament_run_tesseract_ocr($imagePath, $notice = '', $targets = [], $expectedUsername = '') {
@@ -395,7 +447,8 @@ function tournament_run_tesseract_ocr($imagePath, $notice = '', $targets = [], $
     }
     $text = implode(' ', $words);
     if ($text === '') $text = (string)@shell_exec(escapeshellarg($bin) . ' ' . escapeshellarg($imagePath) . ' stdout -l eng+jpn --psm 6 2>/dev/null');
-    $score = tournament_ocr_score_from_text($text);
+    $score = tournament_ocr_score_from_tsv($tsv);
+    if ($score === null) $score = tournament_ocr_score_from_text($text);
     $confidence = $confidences ? array_sum($confidences) / count($confidences) / 100 : 0.0;
     if ($notice !== '') $text = '[' . $notice . '] ' . $text;
     $username = tournament_text_contains_username($text, $expectedUsername) ? $expectedUsername : '';
@@ -421,8 +474,8 @@ function tournament_run_ocr($imagePath, $targets = [], $expectedUsername = '') {
         $safeExpectedUsername = tournament_safe_text($expectedUsername, 80);
         $usernameContext = $safeExpectedUsername !== '' ? ' Registered username for comparison only: ' . json_encode($safeExpectedUsername, JSON_UNESCAPED_UNICODE) . '. Read the username shown in the player-name area exactly as visible; preserve symbols such as △. Do not repeat the reference unless it is visibly supported by the screenshot.' : '';
         $payload = ['model' => getenv('TOURNAMENT_OCR_MODEL') ?: $defaultModel, 'response_format' => ['type' => 'json_object'], 'messages' => [
-            ['role' => 'system', 'content' => 'Read one maimai DX song-result screenshot. Return one JSON object with username (string), title (string), level (displayed chart level such as 14+), score (one numeric achievement percentage), confidence (0 to 1), and text (short transcription). Read the visible player username, song title, and Lv level from the screenshot; do not infer unreadable characters. For the score, take the FIRST percentage in visible OCR reading order and stop reading score values immediately. The first percentage is the result score; ignore every later percentage, including MY BEST even if it appears inside the ACHIEVEMENT panel. In text, preserve the order of percentage values as they appear. Ignore rating, DX score, combo, note count, and FAST/LATE counts. If no percentage is visible, return null for score. Never combine results from different songs. Example: {"username":"Player△","title":"LAMIA","level":"14+","score":99.6811,"confidence":0.95,"text":"Player△ LAMIA Lv.14+ ACHIEVEMENT 99.6811% MY BEST 98.0152%"}.'],
-            ['role' => 'user', 'content' => [['type' => 'text', 'text' => 'Extract the visible player username, exactly one song title, displayed chart level, and the first percentage from this screenshot. ' . $usernameContext . $targetContext], ['type' => 'image_url', 'image_url' => ['url' => 'data:' . $mime . ';base64,' . $imageData, 'detail' => 'high']]]]
+            ['role' => 'system', 'content' => 'Read one maimai DX song-result screenshot and return exactly one JSON object with username (string), title (string), level (displayed chart level such as 14+), score (one numeric percentage without a percent sign), confidence (0 to 1), and text (short transcription). Read username from the player-name bar, title from the song banner, and level from the visible Lv label. Select the score by visual size and location, not by OCR reading order: use the large-font main ACHIEVEMENT percentage (for example 99.6811%), and ignore the much smaller MY BEST percentage (for example 98.0152%) even if MY BEST is encountered first or appears inside the ACHIEVEMENT region. Never return a MY BEST value as score. Ignore rating, DX score, combo, note count, and FAST/LATE counts. If any field is not visibly readable, return an empty string for text fields or null for score rather than guessing. Never combine results from different songs. Example: {"username":"354△","title":"LAMIA","level":"14+","score":99.6811,"confidence":0.95,"text":"354△ LAMIA Lv.14+ ACHIEVEMENT 99.6811% MY BEST 98.0152%"}.'],
+            ['role' => 'user', 'content' => [['type' => 'text', 'text' => 'Extract one song result from this screenshot: username, exact song title, displayed chart level, and the large-font main achievement score. The main result score is the visually dominant percentage beneath ACHIEVEMENT; ignore the small MY BEST percentage regardless of reading order. ' . $usernameContext . $targetContext], ['type' => 'image_url', 'image_url' => ['url' => 'data:' . $mime . ';base64,' . $imageData, 'detail' => 'high']]]]
         ]];
         $ch = curl_init($base . '/chat/completions');
         curl_setopt_array($ch, [CURLOPT_POST => true, CURLOPT_RETURNTRANSFER => true, CURLOPT_CONNECTTIMEOUT => 8, CURLOPT_TIMEOUT => 25, CURLOPT_HTTPHEADER => ['Authorization: Bearer ' . $apiKey, 'Content-Type: application/json'], CURLOPT_POSTFIELDS => json_encode($payload)]);
@@ -441,8 +494,13 @@ function tournament_run_ocr($imagePath, $targets = [], $expectedUsername = '') {
         $recognizedText = tournament_safe_text($parsed['text'] ?? '', 4000);
         $username = tournament_safe_text($parsed['username'] ?? '', 80);
         if ($username === '' && tournament_text_contains_username($recognizedText, $expectedUsername)) $username = $safeExpectedUsername;
+        $title = tournament_safe_text($parsed['title'] ?? '', 120);
+        if ($title === '') $title = tournament_ocr_title_from_text($recognizedText, $targets);
+        $level = tournament_normalize_song_level($parsed['level'] ?? '');
+        if ($level === '') $level = tournament_ocr_level_from_text($recognizedText);
         $score = tournament_ocr_verified_score($recognizedText, $parsed['score'] ?? null);
-        return ['title' => tournament_safe_text($parsed['title'] ?? '', 120), 'level' => tournament_normalize_song_level($parsed['level'] ?? ''), 'score' => $score, 'username' => $username, 'confidence' => max(0, min(1, (float)($parsed['confidence'] ?? 0))), 'text' => $recognizedText];
+        if ($recognizedText === '') $recognizedText = trim(implode(' ', array_filter([$username, $title, $level !== '' ? 'Lv. ' . $level : '', $score !== null ? 'ACHIEVEMENT ' . $score . '%' : ''])));
+        return ['title' => $title, 'level' => $level, 'score' => $score, 'username' => $username, 'confidence' => max(0, min(1, (float)($parsed['confidence'] ?? 0))), 'text' => $recognizedText];
     } catch (Throwable $e) {
         error_log('Tournament vision OCR exception (' . $provider . '): ' . get_class($e) . '; using local OCR.');
         return tournament_run_tesseract_ocr($imagePath, 'Vision OCR failed; local OCR used.', $targets, $expectedUsername);
