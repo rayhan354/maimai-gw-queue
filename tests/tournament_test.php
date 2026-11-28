@@ -60,6 +60,7 @@ check_true($duplicateThrown, 'Duplicate maimai usernames are rejected regardless
 check_true(!isset($registration['participants'][$first['participant']['id']]['token']), 'Registration stores a token hash rather than the secret token');
 $state = tournament_default_state();
 $createdTournament = tournament_create($state, '2026-12', 12.8, 13.5, ['Qualifying Song A', 'Qualifying Song B']);
+check_true($state['activeId'] === $createdTournament['id'] && isset($state['tournaments'][$createdTournament['id']]), 'Tournament creation persists the new active tournament into the supplied state');
 check_true($createdTournament['settings']['qualificationSongLabels'] === ['Qualifying Song A', 'Qualifying Song B'], 'Tournament creation saves the two self-qualification song labels');
 $playerRegistration = tournament_create_registration($createdTournament, ['name' => 'Alex', 'username' => 'MixEdUser', 'contact' => 'private contact']);
 $player = $createdTournament['participants'][$playerRegistration['participant']['id']];

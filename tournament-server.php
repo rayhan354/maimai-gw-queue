@@ -90,7 +90,7 @@ function tournament_store_active(&$state, $tournament) {
     $id = $tournament['id']; $state['activeId'] = $id; $state['tournaments'][$id] = $tournament;
 }
 function tournament_random_id() { return gmdate('Ym') . '-' . bin2hex(random_bytes(3)); }
-function tournament_create($state, $month, $minInternal, $maxInternal, $qualificationSongs = []) {
+function tournament_create(&$state, $month, $minInternal, $maxInternal, $qualificationSongs = []) {
     if (!preg_match('/^\d{4}-\d{2}$/', (string)$month)) throw new InvalidArgumentException('Choose a tournament month.');
     [$year, $monthNum] = array_map('intval', explode('-', $month));
     if ($monthNum < 1 || $monthNum > 12 || $minInternal <= 0 || $maxInternal < $minInternal || $maxInternal > 16) throw new InvalidArgumentException('Check the month and internal-level range.');
