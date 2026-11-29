@@ -1,0 +1,49 @@
+name: Deploy to InfinityFree
+
+on:
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: Preview changes only; set false only after reviewing the dry-run.
+        required: true
+        default: true
+        type: boolean
+
+permissions:
+  contents: read
+
+jobs:
+  deploy:
+    name: Upload website to InfinityFree
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out deployment branch
+        uses: actions/checkout@v6
+
+      - name: Sync website files over FTP
+        uses: SamKirkland/FTP-Deploy-Action@v4.4.0
+        with:
+          server: ${{ secrets.IF_FTP_HOST }}
+          username: ${{ secrets.IF_FTP_USERNAME }}
+          password: ${{ secrets.IF_FTP_PASSWORD }}
+          local-dir: ./
+          server-dir: /htdocs/
+          dry-run: ${{ inputs.dry_run }}
+          exclude: |
+            **/.git*
+            **/.git*/**
+            **/node_modules/**
+            **/.env*
+            **/.arcade_secret.key
+            **/arcade_state.json
+            **/arcade_config.json
+            **/love_letter_sessions.json
+            **/tournament_data.json
+            **/tournament-private/**
+            **/tests/**
+            **/.github/**
+            **/.dockerignore
+            **/.gitignore
+            **/Dockerfile
+            **/docker-compose.yml
+            **/README.md
