@@ -5,7 +5,7 @@ $defaultMonth = $localNow->format('Y-m');
 ?>
 <div class="tournament-shell" id="tournament-app" data-admin="<?= $isAdmin ? '1' : '0' ?>">
     <div class="tournament-topline">
-        <span class="tournament-kicker">MONTHLY EVENT · <?= htmlspecialchars(tournament_timezone()->getName(), ENT_QUOTES, 'UTF-8') ?></span>
+        <span class="tournament-kicker">TOURNAMENT · <?= htmlspecialchars(tournament_timezone()->getName(), ENT_QUOTES, 'UTF-8') ?></span>
         <a href="?view=terminal" class="tournament-back">Arcade queue</a>
     </div>
     <div id="tournament-message" class="tournament-message" role="status" aria-live="polite">Loading tournament…</div>
@@ -19,7 +19,7 @@ $defaultMonth = $localNow->format('Y-m');
             <label>Qualification song 2<input type="text" name="qualificationSong2" maxlength="80" placeholder="Song name" required></label>
             <label>Min. internal level<input type="number" name="internalMin" min="1" max="15.5" step="0.1" inputmode="decimal" value="12.8" required aria-describedby="tournament-level-hint"></label>
             <label>Max. internal level<input type="number" name="internalMax" min="1" max="15.5" step="0.1" inputmode="decimal" value="13.5" required aria-describedby="tournament-level-hint"></label>
-            <button type="submit" class="tournament-primary">Create monthly tournament</button>
+            <button type="submit" class="tournament-primary">Create tournament</button>
             <small class="tournament-field-hint" id="tournament-month-hint">Choose the tournament month; its default deadline is the second Friday.</small>
             <small class="tournament-field-hint" id="tournament-level-hint">Use 1.0–15.5 in 0.1 steps. This range filters D-Day song candidates.</small>
         </form>

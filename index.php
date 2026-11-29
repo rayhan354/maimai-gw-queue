@@ -75,7 +75,7 @@ $firstAct = null; foreach ($state['waitlist'] as $p) { if (empty($p['afk'])) { $
                 <?php elseif ($view === 'admin'): ?><h1><?= $cap['admin_header_icon'] ?> <?= $cap['admin_title'] ?></h1><div class="subtitle"><?= $cap['admin_subtitle'] ?></div>
                 <?php elseif ($view === 'password'): ?><h1><?= $cap['pw_setup_title'] ?></h1><div class="subtitle"><?= $cap['pw_setup_subtitle'] ?></div>
                 <?php elseif ($view === 'love-letter'): ?><h1>LOVE LETTER</h1><div class="subtitle">A 21-card game of royal intrigue</div>
-                <?php elseif ($view === 'tournament'): ?><h1>MAIMAI TOURNAMENT</h1><div class="subtitle">Monthly self-qualification, scoreboards, and brackets</div>
+                <?php elseif ($view === 'tournament'): ?><h1>MAIMAI TOURNAMENT</h1><div class="subtitle">Self-qualification, scoreboards, and brackets</div>
                 <?php else: ?><h1><?= $cap['header_icon'] ?> <?= $cap['panel_title'] ?></h1><div class="subtitle"><?= $cap['panel_subtitle'] ?></div><?php endif; ?>
                 <div id="sys-time" class="datetime<?= $view === 'display' ? ' display-clock' : '' ?>"><?= $cap['sys_time'] ?>--:--:--</div>
             </div>
@@ -404,7 +404,7 @@ $firstAct = null; foreach ($state['waitlist'] as $p) { if (empty($p['afk'])) { $
         <div class="operator-link-row"><a href="?view=admin" class="operator-link"><?= $isAdmin ? $cap['operator_link_in'] : $cap['operator_link_out'] ?></a></div>
     </div>
     <?php endif; ?>
-    <?php if ($view !== 'tournament'): ?><div class="operator-link-row"><a href="?view=tournament" class="operator-link">Monthly Tournament</a></div><?php endif; ?>
+    <?php if ($view !== 'tournament'): ?><div class="operator-link-row"><a href="?view=tournament" class="operator-link">Tournament</a></div><?php endif; ?>
     <div class="app-footer"><?= htmlspecialchars($cap['app_name'] ?? 'ARCADE QUEUE SYSTEM') ?> &middot; v<?= htmlspecialchars($cap['app_version'] ?? '1.0.0') ?></div>
 </body>
 </html>

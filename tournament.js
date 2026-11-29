@@ -125,7 +125,7 @@
         if (!t) {
             if (createForm) createForm.hidden = !isAdmin;
             if (activePanel) activePanel.hidden = true;
-            content.innerHTML = isAdmin ? '<section class="card tournament-card"><h2>No active tournament</h2><p>Create a monthly edition in Organizer Tools below.</p></section>' : '<section class="card tournament-card"><h2>No active tournament</h2><p>The organizer has not opened registration yet.</p></section>';
+            content.innerHTML = isAdmin ? '<section class="card tournament-card"><h2>No active tournament</h2><p>Create a tournament in Organizer Tools below.</p></section>' : '<section class="card tournament-card"><h2>No active tournament</h2><p>The organizer has not opened registration yet.</p></section>';
             return;
         }
         if (createForm) createForm.hidden = true;
