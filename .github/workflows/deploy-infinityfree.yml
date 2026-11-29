@@ -1,4 +1,4 @@
-name: Deploy tournament integration to InfinityFree
+name: Deploy tournament UI updates to InfinityFree
 
 on:
   workflow_dispatch:
@@ -20,10 +20,10 @@ jobs:
       - name: Check out deployment branch
         uses: actions/checkout@v6
 
-      - name: Stage only the required tournament files
+      - name: Stage only the required tournament files and styles
         run: |
           mkdir -p .deploy
-          cp core.php tournament-server.php index.php tournament-view.php tournament.js tournament.css .deploy/
+          cp core.php tournament-server.php index.php tournament-view.php tournament.js tournament.css style.css .deploy/
 
       - name: Upload staged files over FTP
         uses: SamKirkland/FTP-Deploy-Action@v4.4.0
