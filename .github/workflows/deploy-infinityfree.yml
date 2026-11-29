@@ -1,4 +1,4 @@
-name: Deploy to InfinityFree
+name: Deploy current frontend update to InfinityFree
 
 on:
   workflow_dispatch:
@@ -14,36 +14,23 @@ permissions:
 
 jobs:
   deploy:
-    name: Upload website to InfinityFree
+    name: Upload selected frontend files to InfinityFree
     runs-on: ubuntu-latest
     steps:
       - name: Check out deployment branch
         uses: actions/checkout@v6
 
-      - name: Sync website files over FTP
+      - name: Stage only the changed frontend files
+        run: |
+          mkdir -p .deploy
+          cp index.php tournament-view.php tournament.js .deploy/
+
+      - name: Upload staged files over FTP
         uses: SamKirkland/FTP-Deploy-Action@v4.4.0
         with:
           server: ${{ secrets.IF_FTP_HOST }}
           username: ${{ secrets.IF_FTP_USERNAME }}
           password: ${{ secrets.IF_FTP_PASSWORD }}
-          local-dir: ./
+          local-dir: ./.deploy/
           server-dir: /htdocs/
           dry-run: ${{ inputs.dry_run }}
-          exclude: |
-            **/.git*
-            **/.git*/**
-            **/node_modules/**
-            **/.env*
-            **/.arcade_secret.key
-            **/arcade_state.json
-            **/arcade_config.json
-            **/love_letter_sessions.json
-            **/tournament_data.json
-            **/tournament-private/**
-            **/tests/**
-            **/.github/**
-            **/.dockerignore
-            **/.gitignore
-            **/Dockerfile
-            **/docker-compose.yml
-            **/README.md
