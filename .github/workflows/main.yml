@@ -1,0 +1,35 @@
+name: Deploy current frontend update to InfinityFree
+
+on:
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: Preview only; set false only after reviewing the preview.
+        required: true
+        default: true
+        type: boolean
+
+permissions:
+  contents: read
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out selected branch
+        uses: actions/checkout@v6
+
+      - name: Stage only the updated frontend files
+        run: |
+          mkdir -p .deploy
+          cp index.php tournament-view.php tournament.js .deploy/
+
+      - name: Upload over FTP
+        uses: SamKirkland/FTP-Deploy-Action@v4.4.0
+        with:
+          server: ${{ secrets.IF_FTP_HOST }}
+          username: ${{ secrets.IF_FTP_USERNAME }}
+          password: ${{ secrets.IF_FTP_PASSWORD }}
+          local-dir: ./.deploy/
+          server-dir: /htdocs/
+          dry-run: ${{ inputs.dry_run }}
