@@ -1,10 +1,10 @@
-name: Deploy current frontend update to InfinityFree
+name: Deploy tournament integration to InfinityFree
 
 on:
   workflow_dispatch:
     inputs:
       dry_run:
-        description: Preview changes only; set false only after reviewing the dry-run.
+        description: Preview changes only; set false only after reviewing the preview.
         required: true
         default: true
         type: boolean
@@ -14,16 +14,16 @@ permissions:
 
 jobs:
   deploy:
-    name: Upload selected frontend files to InfinityFree
+    name: Upload tournament integration files
     runs-on: ubuntu-latest
     steps:
       - name: Check out deployment branch
         uses: actions/checkout@v6
 
-      - name: Stage only the changed frontend files
+      - name: Stage only the required tournament files
         run: |
           mkdir -p .deploy
-          cp index.php tournament-view.php tournament.js .deploy/
+          cp core.php tournament-server.php index.php tournament-view.php tournament.js tournament.css .deploy/
 
       - name: Upload staged files over FTP
         uses: SamKirkland/FTP-Deploy-Action@v4.4.0
