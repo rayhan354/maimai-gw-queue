@@ -14,12 +14,14 @@ $defaultMonth = $localNow->format('Y-m');
     <section class="tournament-admin-panel card" id="tournament-admin-panel">
         <div class="tournament-section-heading"><div><span class="tournament-kicker">ORGANIZER TOOLS</span><h2>Manage Tournament</h2></div><a href="?view=admin" class="tournament-back">Admin panel</a></div>
         <form id="tournament-create-form" class="tournament-form-grid">
-            <label>Month<input type="month" name="month" required value="<?= htmlspecialchars($defaultMonth, ENT_QUOTES, 'UTF-8') ?>" aria-describedby="tournament-month-hint"><small class="tournament-field-hint" id="tournament-month-hint">Choose the tournament month; the default deadline is its second Friday.</small></label>
+            <label>Month<input type="month" name="month" required value="<?= htmlspecialchars($defaultMonth, ENT_QUOTES, 'UTF-8') ?>" aria-describedby="tournament-month-hint"></label>
             <label>Qualification song 1<input type="text" name="qualificationSong1" maxlength="80" placeholder="Song name" required></label>
             <label>Qualification song 2<input type="text" name="qualificationSong2" maxlength="80" placeholder="Song name" required></label>
-            <label>Min. internal level<input type="number" name="internalMin" min="1" max="15.5" step="0.1" inputmode="decimal" value="12.8" required aria-describedby="tournament-level-hint"><small class="tournament-field-hint" id="tournament-level-hint">Use 1.0–15.5 in 0.1 steps. The range filters D-Day song candidates.</small></label>
+            <label>Min. internal level<input type="number" name="internalMin" min="1" max="15.5" step="0.1" inputmode="decimal" value="12.8" required aria-describedby="tournament-level-hint"></label>
             <label>Max. internal level<input type="number" name="internalMax" min="1" max="15.5" step="0.1" inputmode="decimal" value="13.5" required aria-describedby="tournament-level-hint"></label>
             <button type="submit" class="tournament-primary">Create monthly tournament</button>
+            <small class="tournament-field-hint" id="tournament-month-hint">Choose the tournament month; its default deadline is the second Friday.</small>
+            <small class="tournament-field-hint" id="tournament-level-hint">Use 1.0–15.5 in 0.1 steps. This range filters D-Day song candidates.</small>
         </form>
         <div id="tournament-admin-active" hidden>
             <form id="tournament-qualification-songs-form" class="tournament-form-grid">
@@ -29,8 +31,9 @@ $defaultMonth = $localNow->format('Y-m');
             </form>
             <div class="tournament-admin-row">
                 <form id="tournament-extend-form" class="tournament-form-grid">
-                    <label>Extend submission deadline to (WIB)<input type="datetime-local" name="deadline" step="60" required aria-describedby="tournament-deadline-hint"><small class="tournament-field-hint" id="tournament-deadline-hint">Choose a date and time in WIB (UTC+07:00). The entered time is interpreted in Asia/Jakarta.</small></label>
+                    <label>Extend submission deadline to (WIB)<input type="datetime-local" name="deadline" step="60" required aria-describedby="tournament-deadline-hint"></label>
                     <button type="submit">Extend deadline</button>
+                    <small class="tournament-field-hint" id="tournament-deadline-hint">Choose a date and time in WIB (UTC+07:00). The entered time is interpreted in Asia/Jakarta.</small>
                 </form>
             </div>
             <div class="tournament-admin-actions">

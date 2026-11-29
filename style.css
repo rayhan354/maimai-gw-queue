@@ -78,11 +78,11 @@ h2 { font-family: 'Press Start 2P', cursive; text-transform: uppercase; font-siz
 .machine-actions { display: flex; gap: 10px; flex-direction: row; margin-top: 0; width: 100%; }
 .machine-actions form { flex: 1; display: flex; } .machine-actions button { width: 100%; }
 
-input[type="text"], input[type="password"], input[type="number"], input[type="date"], input[type="month"], input[type="datetime-local"], input[type="time"], select { flex: 1; min-width: 0; padding: 14px 16px; background: #000; color: var(--amber); border: 2px solid var(--line); border-radius: 6px; font-family: 'VT323', monospace; font-size: 1.7rem; outline: none; text-transform: none; color-scheme: dark; }
-input[type="number"], input[type="date"], input[type="month"], input[type="datetime-local"], input[type="time"] { font-variant-numeric: tabular-nums; }
-input[type="number"] { appearance: auto; }
+input[type="text"], input[type="password"] { flex: 1; min-width: 0; height: 64px; min-height: 64px; padding: 14px 16px; background-color: #000; color: var(--amber); border: 2px solid var(--line); border-radius: 6px; font-family: 'VT323', monospace; font-size: 1.7rem; outline: none; text-transform: none; }
+input[type="number"], input[type="date"], input[type="month"], input[type="datetime-local"], input[type="time"] { flex: 1; min-width: 0; height: 64px; min-height: 64px; padding: 14px 16px; background-color: #000; color: var(--amber); border: 2px solid var(--line); border-radius: 6px; font-family: 'VT323', monospace; font-size: 1.7rem; font-variant-numeric: tabular-nums; outline: none; text-transform: none; color-scheme: dark; -webkit-appearance: none; appearance: none; }
+input[type="number"]::-webkit-inner-spin-button, input[type="number"]::-webkit-outer-spin-button { -webkit-appearance: none; margin: 0; }
 input[type="date"]::-webkit-calendar-picker-indicator, input[type="month"]::-webkit-calendar-picker-indicator, input[type="datetime-local"]::-webkit-calendar-picker-indicator, input[type="time"]::-webkit-calendar-picker-indicator { cursor: pointer; filter: invert(.78) sepia(.9) saturate(2) hue-rotate(2deg); }
-select { cursor: pointer; appearance: none; text-align: center; text-transform: uppercase; }
+select { flex: 1; min-width: 0; padding: 14px 16px; background: #000; color: var(--amber); border: 2px solid var(--line); border-radius: 6px; font-family: 'VT323', monospace; font-size: 1.7rem; outline: none; cursor: pointer; appearance: none; text-align: center; text-transform: uppercase; }
 input[type="text"]:focus, input[type="password"]:focus, input[type="number"]:focus, input[type="date"]:focus, input[type="month"]:focus, input[type="datetime-local"]:focus, input[type="time"]:focus, select:focus { border-color: var(--amber); box-shadow: 0 0 0 3px rgba(255,180,0,.15); }
 
 /* Custom arcade-themed dropdown (JS-built) — replaces the native <select> so the

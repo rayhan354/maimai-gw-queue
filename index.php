@@ -15,7 +15,7 @@ $firstAct = null; foreach ($state['waitlist'] as $p) { if (empty($p['afk'])) { $
     <meta name="csrf-token" content="<?= htmlspecialchars(get_csrf_token(), ENT_QUOTES, 'UTF-8') ?>">
     <title><?= $view === 'love-letter' ? 'Love Letter — ' . $cap['site_title'] : ($view === 'tournament' ? 'Tournament — ' . $cap['site_title'] : $cap['site_title']) ?></title>
     <link rel="icon" href="data:image/svg+xml,<svg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 100 100%22><text y=%22.9em%22 font-size=%2290%22><?= $view === 'admin' ? $cap['admin_window_icon'] : $cap['window_icon'] ?></text></svg>">
-    <link rel="stylesheet" href="style.css">
+    <link rel="stylesheet" href="style.css?v=<?= (int)@filemtime(__DIR__ . '/style.css') ?>">
     <link rel="stylesheet" href="love-letter.css">
     <link rel="stylesheet" href="tournament.css?v=<?= (int)@filemtime(__DIR__ . '/tournament.css') ?>">
     <style>
