@@ -37,12 +37,13 @@ $defaultMonth = $localNow->format('Y-m');
                 </form>
             </div>
             <div class="tournament-admin-actions">
-                <button type="button" data-admin-action="draw-candidates">Draw 8 song-jacket candidates</button>
+                <button type="button" id="tournament-draw-candidates" data-admin-action="draw-candidates" disabled>Draw song-jacket candidates</button>
                 <button type="button" data-admin-action="reveal-songs">Randomly select 2 D-Day songs</button>
                 <button type="button" data-admin-action="build-qualifiers">Freeze qualifiers / create groups or bracket</button>
                 <button type="button" data-admin-action="resolve-preliminary">Resolve preliminary top 8</button>
             </div>
-            <p class="tournament-admin-hint">Self-qualification uses the two songs entered above and closes on the second Friday unless extended. After freezing qualifiers, draw eight D-Day jacket candidates and reveal two for the 32-player preliminary and knockout matches. The saved D-Day draw cannot be rerolled.</p>
+            <p class="tournament-admin-hint" id="tournament-candidate-draw-hint">At least two players must register before drawing candidates. This draw is available before the deadline and before qualifiers are frozen.</p>
+            <p class="tournament-admin-hint">Candidate pool size scales with registrations. After the two D-Day songs are revealed, the 32-player preliminary uses groups of four and advances the overall top eight to quarter-finals.</p>
             <div id="tournament-review-list"></div>
             <section class="tournament-admin-row tournament-delete-panel">
                 <h3>Delete active tournament</h3>

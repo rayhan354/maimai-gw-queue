@@ -215,6 +215,20 @@ check_true(tournament_version_label('PRiSM PLUS') === 'PRiSM+', 'Release version
 
 // Qualification cutoffs follow 2–4 → 2, 5–8 → 4, 9–16 → 8, 17–31 → 16, and 32+ → 32.
 foreach ([1 => 0, 2 => 2, 4 => 2, 5 => 4, 8 => 4, 9 => 8, 16 => 8, 17 => 16, 31 => 16, 32 => 32, 33 => 32] as $registrants => $expectedCut) check_true(tournament_qualification_cutoff($registrants) === $expectedCut, "Registration cutoff at {$registrants} is {$expectedCut} qualifiers");
+// D-Day candidate pool size follows registrations and can be drawn before qualification is frozen.
+foreach ([0 => 0, 1 => 0, 2 => 2, 3 => 2, 4 => 2, 5 => 4, 8 => 4, 9 => 8, 16 => 8, 17 => 16, 32 => 16, 33 => 16] as $registrants => $expectedCandidates) {
+    check_true(tournament_candidate_draw_count($registrants) === $expectedCandidates, "Registration count {$registrants} selects {$expectedCandidates} candidate songs");
+    if ($registrants >= 2) {
+        $candidateState = make_fake_tournament($registrants); $candidateState['eventSongs'] = [];
+        check_true(tournament_candidate_draw_precondition($candidateState) === $expectedCandidates, "Candidate draw is available with {$registrants} registrations while status is open");
+    }
+}
+$noPlayersForDraw = make_fake_tournament(1); $noPlayersForDraw['eventSongs'] = []; $noPlayersForDrawRejected = false;
+try { tournament_candidate_draw_precondition($noPlayersForDraw); } catch (DomainException $e) { $noPlayersForDrawRejected = true; }
+check_true($noPlayersForDrawRejected, 'Candidate draw is blocked with only one registered player');
+$alreadyDrawn = make_fake_tournament(5); $alreadyDrawn['eventSongs'] = []; $alreadyDrawn['candidateSongs'] = [['id' => 'candidate-1']]; $alreadyDrawnRejected = false;
+try { tournament_candidate_draw_precondition($alreadyDrawn); } catch (DomainException $e) { $alreadyDrawnRejected = true; }
+check_true($alreadyDrawnRejected, 'The candidate draw remains one-time and cannot be rerolled');
 foreach ([2 => 2, 9 => 8, 17 => 16] as $registrants => $expectedCut) {
     $boundary = make_fake_tournament($registrants);
     tournament_qualifier_snapshot($boundary);

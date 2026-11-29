@@ -637,6 +637,20 @@ function tournament_qualification_cutoff($registered) {
     while ($registered >= ($cut * 2 + 1)) $cut *= 2;
     return $cut;
 }
+function tournament_candidate_draw_count($registered) {
+    $registered = (int)$registered;
+    if ($registered < 2) return 0;
+    if ($registered <= 4) return 2;
+    if ($registered <= 8) return 4;
+    if ($registered <= 16) return 8;
+    return 16;
+}
+function tournament_candidate_draw_precondition($tournament) {
+    $drawCount = tournament_candidate_draw_count(count($tournament['participants'] ?? []));
+    if ($drawCount === 0) throw new DomainException('At least two players must register before drawing song candidates.');
+    if (!empty($tournament['candidateSongs']) || !empty($tournament['eventSongs'])) throw new DomainException('The D-Day song candidates have already been drawn.');
+    return $drawCount;
+}
 function tournament_qualifier_snapshot(&$tournament) {
     $leaderboard = tournament_leaderboard($tournament); $registered = count($tournament['participants'] ?? []); $cut = tournament_qualification_cutoff($registered);
     if ($cut === 0) throw new DomainException('At least two players must register before qualification can be frozen.');
@@ -802,11 +816,11 @@ function tournament_handle_api($isAdmin) {
                 $t['deadlineExtensions'][] = ['previous' => $t['submissionCloseAt'], 'new' => $new, 'at' => tournament_now()]; $t['submissionCloseAt'] = $new; tournament_store_active($s, $t); return ['ok' => true];
             }
             if ($action === 'draw-candidates' || $action === 'refresh-catalog') {
-                if (($t['status'] ?? '') === 'open') throw new DomainException('Freeze qualification after the deadline before drawing D-Day songs.');
+                tournament_candidate_draw_precondition($t);
                 return ['_draw' => true];
             }
             if ($action === 'reveal-songs') {
-                if (count($t['candidateSongs'] ?? []) < 8) throw new DomainException('Draw the eight jacket candidates first.');
+                if (count($t['candidateSongs'] ?? []) < 2) throw new DomainException('Draw the song-jacket candidates first.');
                 if (!empty($t['eventSongs'])) throw new DomainException('The D-Day songs have already been drawn.');
                 $candidates = $t['candidateSongs']; tournament_shuffle($candidates); $t['eventSongs'] = array_slice($candidates, 0, 2); $t['songDrawAt'] = tournament_now(); tournament_store_active($s, $t); return ['ok' => true];
             }
@@ -840,12 +854,14 @@ function tournament_handle_api($isAdmin) {
         }
         if (!empty($result['_draw'])) {
             $state = tournament_data_transaction(fn(&$s) => $s); $t = tournament_active($state); if (!$t) throw new DomainException('There is no active tournament.');
+            tournament_candidate_draw_precondition($t);
             $catalog = tournament_catalog_fetch(); $songs = tournament_catalog_candidates($catalog, (float)$t['settings']['internalMin'], (float)$t['settings']['internalMax']);
-            if (count($songs) < 8) throw new DomainException('Fewer than eight unique songs match that internal-level range.');
-            tournament_shuffle($songs); $picked = array_slice($songs, 0, 8);
-            tournament_data_transaction(function (&$s) use ($picked) {
-                $t = tournament_active($s); if (!$t || ($t['status'] ?? '') === 'open' || !empty($t['eventSongs'])) throw new DomainException('The tournament changed while songs were loading.');
-                if (!empty($t['candidateSongs'])) throw new DomainException('Eight candidate jackets have already been drawn.');
+            tournament_shuffle($songs);
+            tournament_data_transaction(function (&$s) use ($songs) {
+                $t = tournament_active($s); if (!$t) throw new DomainException('The tournament changed while songs were loading.');
+                $drawCount = tournament_candidate_draw_precondition($t);
+                if (count($songs) < $drawCount) throw new DomainException('Fewer than ' . $drawCount . ' unique songs match that internal-level range.');
+                $picked = array_slice($songs, 0, $drawCount);
                 foreach ($picked as $i => &$song) $song['id'] = 'candidate-' . ($i + 1) . '-' . substr(hash('sha256', $song['songId'] . $song['difficulty']), 0, 8);
                 unset($song); $t['candidateSongs'] = $picked; tournament_store_active($s, $t); return true;
             }, true);

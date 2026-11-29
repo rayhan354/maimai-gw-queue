@@ -16,6 +16,7 @@
         const parts = wibDateParts(seconds);
         return `${parts.day}-${parts.month}-${parts.year}, ${parts.hour}:${parts.minute} WIB`;
     };
+    const candidateDrawCount = (registrants) => registrants < 2 ? 0 : registrants <= 4 ? 2 : registrants <= 8 ? 4 : registrants <= 16 ? 8 : 16;
     const wibDateTimeInput = (seconds) => {
         const parts = wibDateParts(seconds, '2-digit');
         return `${parts.year}-${parts.month}-${parts.day}T${parts.hour}:${parts.minute}`;
@@ -54,7 +55,7 @@
         const candidates = t.candidateSongs || [];
         const drawn = t.eventSongs || [];
         let html = '';
-        if (candidates.length) html += `<section class="card tournament-card"><span class="tournament-kicker">D-DAY SONG DRAW</span><h2>Eight random jacket candidates</h2><p class="tournament-muted">The candidate pool is shown as jackets only. The two selected songs reveal their title, displayed level, chart difficulty, and release version.</p><div class="tournament-jackets">${candidates.map((s) => `<div class="tournament-jacket"><img src="${esc(s.imageUrl)}" alt="Song jacket candidate" loading="lazy"></div>`).join('')}</div></section>`;
+        if (candidates.length) html += `<section class="card tournament-card"><span class="tournament-kicker">D-DAY SONG DRAW</span><h2>${candidates.length} random jacket candidates</h2><p class="tournament-muted">The candidate pool is shown as jackets only. The two selected songs reveal their title, displayed level, chart difficulty, and release version.</p><div class="tournament-jackets">${candidates.map((s) => `<div class="tournament-jacket"><img src="${esc(s.imageUrl)}" alt="Song jacket candidate" loading="lazy"></div>`).join('')}</div></section>`;
         if (drawn.length) html += `<section class="card tournament-card"><span class="tournament-kicker">SELECTED TOURNAMENT SONGS</span><h2>Two songs to play</h2><div class="tournament-song-grid">${drawn.map((s) => `<article class="tournament-song"><img src="${esc(s.imageUrl)}" alt="${esc(s.title)} jacket"><div><h3>${esc(s.title)}</h3><p class="tournament-song-level">Lv. ${esc(s.level)}</p><p>${esc(s.version)}</p></div></article>`).join('')}</div></section>`;
         return html;
     }
@@ -131,6 +132,21 @@
         if (createForm) createForm.hidden = true;
         if (activePanel) activePanel.hidden = false;
         const players = idMap(t); const me = snapshot.participant;
+        const drawButton = document.getElementById('tournament-draw-candidates');
+        const drawHint = document.getElementById('tournament-candidate-draw-hint');
+        if (isAdmin && drawButton) {
+            const registrants = (t.participants || []).length;
+            const wanted = candidateDrawCount(registrants);
+            const drawn = t.candidateSongs || [];
+            const alreadyDrawn = drawn.length > 0 || (t.eventSongs || []).length > 0;
+            drawButton.disabled = registrants < 2 || alreadyDrawn;
+            drawButton.textContent = alreadyDrawn ? `${drawn.length || wanted} candidates already drawn` : registrants < 2 ? 'Draw candidates (requires 2 players)' : `Draw ${wanted} song-jacket candidates`;
+            if (drawHint) drawHint.textContent = registrants < 2
+                ? 'At least two players must register. Candidate drawing does not require the deadline to pass or qualifiers to be frozen.'
+                : alreadyDrawn
+                    ? 'The candidate draw is saved and cannot be rerolled.'
+                    : `${registrants} registered: this draw will select ${wanted} candidates. It is available before the deadline and before qualifiers are frozen.`;
+        }
         const deadlineText = date(t.submissionCloseAt);
         const extensionHistory = (t.deadlineExtensions || []).length ? `<p class="tournament-muted">Deadline extended ${(t.deadlineExtensions || []).length} time(s).</p>` : '';
         const status = t.status === 'open' ? (Number(t.submissionCloseAt) * 1000 >= Date.now() ? 'Registration and self-qualification are open' : 'Deadline passed · organizer can extend or freeze qualifiers') : t.status === 'preliminary' ? '32-player preliminary is active' : t.status === 'bracket' ? 'Knockout bracket is active' : t.status === 'complete' ? 'Tournament complete' : 'Qualification closed';
