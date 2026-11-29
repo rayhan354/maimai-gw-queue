@@ -18,6 +18,8 @@
 .tournament-form-grid { display:grid; grid-template-columns:repeat(auto-fit,minmax(190px,1fr)); align-items:end; gap:12px; margin-top:14px; }
 .tournament-form-grid label, .tournament-review-scores label { display:flex; flex-direction:column; gap:6px; color:var(--amber, #ffb000); font-size:.9rem; }
 .tournament-form-grid input, .tournament-form-grid select, .tournament-review-scores input { width:100%; min-width:0; }
+.tournament-form-grid input[type="number"], .tournament-form-grid input[type="month"], .tournament-form-grid input[type="datetime-local"] { min-height:52px; }
+.tournament-field-hint { color:var(--dim, #aaa); font-size:.82rem; line-height:1.4; }
 .tournament-primary { border-color:var(--cyan, #00e6f6)!important; color:var(--cyan, #00e6f6)!important; }
 .tournament-table-wrap { overflow-x:auto; margin-top:14px; }
 .tournament-table { width:100%; border-collapse:collapse; min-width:600px; }
